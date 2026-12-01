@@ -16,6 +16,17 @@ record ArchiveCoordinates(String archive, String map) {
     private static final URI NOMINATIM = URI.create("https://nominatim.openstreetmap.org/reverse");
     private static final int MAX_RESPONSE_BYTES = 32_768;
 
+    static ArchiveCoordinates load(boolean liveArchive) throws IOException {
+        if (liveArchive) {
+            try {
+                return live();
+            } catch (IOException unavailable) {
+                System.err.println("Live archive unavailable; using the verified snapshot: " + unavailable.getMessage());
+            }
+        }
+        return snapshot();
+    }
+
     static ArchiveCoordinates snapshot() throws IOException {
         Properties snapshot = new Properties();
         try (var resource = ArchiveCoordinates.class.getResourceAsStream("/data/akrotiri-lighthouse.properties")) {

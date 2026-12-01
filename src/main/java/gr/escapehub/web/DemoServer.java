@@ -35,9 +35,13 @@ public final class DemoServer implements AutoCloseable {
     // A 128-character password may use 12 encoded bytes per code point, plus the username and field names.
     private static final int MAX_ACCOUNT_FORM_BYTES = 2_048;
     private static final String GENERATOR_POWER = "240";
-    private static final List<String> MECHANISMS = List.of("open-valve", "prime-pump", "start-generator");
-    private static final String LIGHTHOUSE_MARKER = "B";
-    private static final Set<String> ARCHIVE_MARKERS = Set.of("A", LIGHTHOUSE_MARKER, "C");
+    private static final List<String> MECHANISMS = List.of("open-valve", "prime-pump", "start-generator", "close-breaker");
+    private static final Set<String> ENGINE_CONTROLS = Set.of(
+            "open-valve", "prime-pump", "start-generator", "vent-line", "drain-tank", "close-breaker");
+    private static final String LIGHTHOUSE_RECORD = "Q60750512";
+    private static final List<String> MORSE_DIGITS = List.of(
+            "−−−−−", "·−−−−", "··−−−", "···−−", "····−",
+            "·····", "−····", "−−···", "−−−··", "−−−−·");
     private static final Map<String, String> ASSETS = Map.of(
             "/", "catalog.html", "/play", "index.html", "/style.css", "style.css", "/app.js", "app.js",
             "/register", "register.html", "/register.js", "register.js",
@@ -85,7 +89,7 @@ public final class DemoServer implements AutoCloseable {
     public static void main(String[] args) throws IOException {
         String bindAddress = System.getenv().getOrDefault("ESCAPEHUB_BIND_ADDRESS", "127.0.0.1");
         boolean liveArchive = Boolean.parseBoolean(System.getenv("ESCAPEHUB_LIVE_ARCHIVE"));
-        ArchiveCoordinates coordinates = liveArchive ? ArchiveCoordinates.live() : ArchiveCoordinates.snapshot();
+        ArchiveCoordinates coordinates = ArchiveCoordinates.load(liveArchive);
         DemoServer demo = new DemoServer(bindAddress, args.length == 0 ? 8080 : Integer.parseInt(args[0]),
                 coordinates, accountFile());
         Runtime.getRuntime().addShutdownHook(new Thread(demo::close));
@@ -195,7 +199,7 @@ public final class DemoServer implements AutoCloseable {
             exchange.getResponseHeaders().set("Set-Cookie",
                     "escapehub=" + entry.sessionId() + "; Path=/; HttpOnly; SameSite=Strict");
         }
-        respond(exchange, entry.status(), "application/json", entry.room().snapshot());
+        respond(exchange, entry.status(), "application/json", entry.room().snapshot(entry.seat()));
     }
 
     private synchronized Entry register(String sessionId, String name, String code) {
@@ -203,44 +207,39 @@ public final class DemoServer implements AutoCloseable {
         if (session != null) {
             Room existing = session.room();
             if (!code.isEmpty() && !existing.code.equals(code)) {
-                return new Entry(409, null, null, "Already in a room");
+                return new Entry(409, null, null, "Already in a room", -1);
             }
-            return new Entry(200, existing, null, null);
+            return new Entry(200, existing, null, null, session.seat());
         }
 
         Room room;
         if (code.isEmpty()) {
             if (rooms.size() >= MAX_ROOMS) {
-                return new Entry(503, null, null, "Demo full; restart the server");
+                return new Entry(503, null, null, "Demo full; restart the server", -1);
             }
             String newCode = HexFormat.of().withUpperCase().toHexDigits(random.nextInt());
             while (rooms.containsKey(newCode)) {
                 newCode = HexFormat.of().withUpperCase().toHexDigits(random.nextInt());
             }
-            String firstSignal = newSignal();
-            String secondSignal = newSignal();
-            while (secondSignal.equals(firstSignal)) {
-                secondSignal = newSignal();
-            }
-            room = new Room(newCode, firstSignal, secondSignal, lighthouseLocation);
+            room = new Room(newCode, newSignal(), archiveClue, lighthouseLocation);
             rooms.put(newCode, room);
         } else {
             room = rooms.get(code);
             if (room == null) {
-                return new Entry(404, null, null, "Room not found");
+                return new Entry(404, null, null, "Room not found", -1);
             }
         }
         int seat = room.addPlayer(name);
         if (seat < 0) {
-            return new Entry(409, null, null, "Room full");
+            return new Entry(409, null, null, "Room full", -1);
         }
         String id = UUID.randomUUID().toString();
         sessions.put(id, new Session(room, seat));
-        return new Entry(code.isEmpty() ? 201 : 200, room, id, null);
+        return new Entry(code.isEmpty() ? 201 : 200, room, id, null, seat);
     }
 
     private String newSignal() {
-        return HexFormat.of().withUpperCase().toHexDigits(random.nextInt(), 6);
+        return random.ints(0, 10).distinct().limit(3).mapToObj(Integer::toString).collect(Collectors.joining());
     }
 
     private synchronized Session session(HttpExchange exchange) {
@@ -259,7 +258,7 @@ public final class DemoServer implements AutoCloseable {
         }
         Room room = guest.room();
         if (method.equals("GET")) {
-            respond(exchange, 200, "application/json", room.snapshot());
+            respond(exchange, 200, "application/json", room.snapshot(guest.seat()));
             return;
         }
         Map<String, String> form = readForm(exchange);
@@ -268,11 +267,11 @@ public final class DemoServer implements AutoCloseable {
         }
         String action = form.getOrDefault("action", "");
         String revision = form.getOrDefault("revision", "");
-        if (form.size() != 2 || !MECHANISMS.contains(action) || !revision.matches("[0-9]{1,18}")) {
+        if (form.size() != 2 || !ENGINE_CONTROLS.contains(action) || !revision.matches("[0-9]{1,18}")) {
             respond(exchange, 400, "text/plain", "Invalid mechanism or revision");
             return;
         }
-        ActionResult result = room.act(action, Long.parseLong(revision));
+        ActionResult result = room.act(guest.seat(), action, Long.parseLong(revision));
         respond(exchange, result.status(), "application/json", result.body());
     }
 
@@ -295,7 +294,7 @@ public final class DemoServer implements AutoCloseable {
             return;
         }
         String signal = form.getOrDefault("signal", "").strip().toUpperCase(Locale.ROOT);
-        if (form.size() != 1 || !signal.matches("[0-9A-F]{6}")) {
+        if (form.size() != 1 || !signal.matches("[0-9]{3}")) {
             respond(exchange, 400, "text/plain", "Invalid radio signal");
             return;
         }
@@ -313,24 +312,23 @@ public final class DemoServer implements AutoCloseable {
             respond(exchange, 401, "text/plain", "Join a room before playing");
             return;
         }
+        Room room = guest.room();
         if (method.equals("GET")) {
-            // A and C are fictional map markers. B comes from the verified OpenStreetMap record.
-            String clue = "{\"coordinates\":" + Room.quote(archiveClue) + ",\"markers\":{"
-                    + "\"A\":\"36.35926, 25.35524\",\"" + LIGHTHOUSE_MARKER + "\":"
-                    + Room.quote(lighthouseLocation) + ",\"C\":\"36.35588, 25.36039\"}}";
-            respond(exchange, 200, "application/json", clue);
+            respond(exchange, 200, "application/json", room.archiveSnapshot(guest.seat()));
             return;
         }
         Map<String, String> form = readForm(exchange);
         if (form == null) {
             return;
         }
-        String marker = form.getOrDefault("marker", "");
-        if (form.size() != 1 || !ARCHIVE_MARKERS.contains(marker)) {
-            respond(exchange, 400, "text/plain", "Invalid map marker");
+        String record = form.getOrDefault("record", "").strip().toUpperCase(Locale.ROOT);
+        String coordinates = form.getOrDefault("coordinates", "").strip().replaceAll("\\s*,\\s*", ", ");
+        if (form.size() != 1 || !(record.matches("Q[1-9][0-9]{0,15}")
+                || coordinates.matches("-?[0-9]{1,3}(?:\\.[0-9]{1,15})?, -?[0-9]{1,3}(?:\\.[0-9]{1,15})?"))) {
+            respond(exchange, 400, "text/plain", "Invalid archive entry");
             return;
         }
-        ActionResult result = guest.room().confirmMarker(marker);
+        ActionResult result = room.confirmArchive(guest.seat(), record, coordinates);
         respond(exchange, result.status(), "application/json", result.body());
     }
 
@@ -353,7 +351,7 @@ public final class DemoServer implements AutoCloseable {
             respond(exchange, 400, "text/plain", "Three findings required");
             return;
         }
-        ActionResult result = guest.room().lightLantern(form);
+        ActionResult result = guest.room().lightLantern(guest.seat(), form);
         respond(exchange, result.status(), "application/json", result.body());
     }
 
@@ -424,7 +422,7 @@ public final class DemoServer implements AutoCloseable {
         executor.close();
     }
 
-    private record Entry(int status, Room room, String sessionId, String message) { }
+    private record Entry(int status, Room room, String sessionId, String message, int seat) { }
 
     private record Session(Room room, int seat) { }
 
@@ -438,17 +436,24 @@ public final class DemoServer implements AutoCloseable {
         private final MissionProgress progress = new MissionProgress(List.of("archive", "engine-room", "radio"));
         private final SequentialPuzzle puzzle = new SequentialPuzzle(
                 progress, "engine-room", MECHANISMS, "power:" + GENERATOR_POWER);
-        private final ArchivePuzzle archive = new ArchivePuzzle(progress, LIGHTHOUSE_MARKER);
+        private final ArchivePuzzle archive;
+        private final String archiveCoordinates;
         private final RadioPuzzle radio;
         private final String lighthouseLocation;
         private final long startedNanos = System.nanoTime();
         private long revision;
+        private boolean archiveIdentified;
+        private final Map<String, Instant> retryAfter = new HashMap<>();
+        private final Map<String, Integer> failedAttempts = new HashMap<>();
+        private final boolean[] lanternConfirmed = new boolean[MAX_PLAYERS];
         private Completion completion;
 
-        Room(String code, String firstSignal, String secondSignal, String lighthouseLocation) {
+        Room(String code, String signal, String archiveCoordinates, String lighthouseLocation) {
             this.code = code;
             this.lighthouseLocation = lighthouseLocation;
-            radio = new RadioPuzzle(progress, firstSignal, secondSignal);
+            this.archiveCoordinates = archiveCoordinates;
+            archive = new ArchivePuzzle(progress, archiveCoordinates);
+            radio = new RadioPuzzle(progress, signal);
         }
 
         synchronized int addPlayer(String name) {
@@ -460,69 +465,121 @@ public final class DemoServer implements AutoCloseable {
         }
 
         synchronized ActionResult confirmSignal(int seat, String signal) {
-            if (players.size() < MAX_PLAYERS) {
+            if (seat != 0 || players.size() < MAX_PLAYERS) {
                 return new ActionResult(409, radioSnapshot(seat));
             }
-            boolean accepted = radio.confirm(seat, signal);
-            return new ActionResult(accepted ? 200 : 422, radioSnapshot(seat));
+            if (waiting("radio")) {
+                return new ActionResult(429, radioSnapshot(seat));
+            }
+            boolean accepted = radio.message() != null || radio.confirm(signal);
+            return new ActionResult(accepted ? 200 : reject("radio"), radioSnapshot(seat));
         }
 
-        synchronized ActionResult confirmMarker(String marker) {
-            boolean accepted = archive.solved() || archive.confirm(marker);
-            return new ActionResult(accepted ? 200 : 422, snapshot());
+        synchronized ActionResult confirmArchive(int seat, String record, String coordinates) {
+            if (players.size() < MAX_PLAYERS || (!record.isEmpty() && seat != 1)
+                    || (!coordinates.isEmpty() && (seat != 0 || !archiveIdentified))) {
+                return new ActionResult(409, snapshot(seat));
+            }
+            if (waiting("archive")) {
+                return new ActionResult(429, snapshot(seat));
+            }
+            boolean accepted;
+            if (!record.isEmpty()) {
+                archiveIdentified |= LIGHTHOUSE_RECORD.equals(record);
+                accepted = archiveIdentified;
+            } else {
+                accepted = archive.solved() || archive.confirm(coordinates);
+            }
+            return new ActionResult(accepted ? 200 : reject("archive"), snapshot(seat));
         }
 
-        synchronized ActionResult lightLantern(Map<String, String> findings) {
+        synchronized String archiveSnapshot(int seat) {
+            String coordinates = seat == 1 && archiveIdentified ? archiveCoordinates : null;
+            return "{\"identified\":" + archiveIdentified + ",\"coordinates\":" + quote(coordinates)
+                    + ",\"title\":" + quote(seat == 0 ? "Akrotiri lighthouse" : null) + "}";
+        }
+
+        synchronized ActionResult lightLantern(int seat, Map<String, String> findings) {
+            if (lanternConfirmed[seat]) {
+                return new ActionResult(200, snapshot(seat));
+            }
             if (!progress.finalPuzzleAvailable()) {
-                return new ActionResult(409, snapshot());
+                return new ActionResult(409, snapshot(seat));
+            }
+            if (waiting("lantern")) {
+                return new ActionResult(429, snapshot(seat));
             }
             String location = findings.get("location").strip().replaceAll("\\s*,\\s*", ", ");
             String power = findings.get("power").strip().replaceFirst("(?i)\\h*v$", "");
             if (!lighthouseLocation.equals(location) || !GENERATOR_POWER.equals(power)
                     || !radio.message().equalsIgnoreCase(findings.get("message").strip())) {
-                return new ActionResult(422, snapshot());
+                return new ActionResult(reject("lantern"), snapshot(seat));
             }
-            if (completion == null) {
+            lanternConfirmed[seat] = true;
+            if (lanternConfirmed[0] && lanternConfirmed[1]) {
                 long durationSeconds = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - startedNanos);
                 completion = new Completion(Instant.now(), durationSeconds);
             }
-            return new ActionResult(200, snapshot());
+            return new ActionResult(200, snapshot(seat));
         }
 
         synchronized String radioSnapshot(int seat) {
-            RadioPuzzle.View view = radio.view(seat);
-            return String.format(Locale.ROOT,
-                    "{\"signal\":\"%s\",\"ready\":%s,\"confirmed\":%s,\"partnerConfirmed\":%s,\"message\":%s}",
-                    view.signal(), players.size() == MAX_PLAYERS, view.confirmed(), view.partnerConfirmed(),
-                    quote(view.message()));
+            String signal = seat == 0 ? radio.signal().chars().mapToObj(digit -> MORSE_DIGITS.get(digit - '0'))
+                    .collect(Collectors.joining(" / ")) : null;
+            String key = seat == 1 ? MORSE_DIGITS.stream().map(Room::quote).collect(Collectors.joining(",")) : "";
+            return "{\"signal\":" + quote(signal) + ",\"key\":[" + key + "]"
+                    + ",\"ready\":" + (players.size() == MAX_PLAYERS)
+                    + ",\"message\":" + quote(radio.message()) + "}";
         }
 
-        synchronized ActionResult act(String action, long expectedRevision) {
-            // A delayed click must not reset progress made by the other player.
-            if (revision != expectedRevision) {
-                return new ActionResult(409, snapshot());
+        synchronized ActionResult act(int seat, String action, long expectedRevision) {
+            // A delayed click must not overwrite progress made by another request.
+            if (seat != 0 || players.size() < MAX_PLAYERS || revision != expectedRevision) {
+                return new ActionResult(409, snapshot(seat));
+            }
+            if (waiting("engine")) {
+                return new ActionResult(429, snapshot(seat));
             }
             int previousSteps = puzzle.completedSteps();
-            puzzle.act(action);
-            if (previousSteps != puzzle.completedSteps()) {
-                revision++;
+            if (previousSteps == MECHANISMS.size()) {
+                return new ActionResult(200, snapshot(seat));
             }
-            return new ActionResult(200, snapshot());
+            if (!MECHANISMS.get(previousSteps).equals(action)) {
+                return new ActionResult(reject("engine"), snapshot(seat));
+            }
+            puzzle.act(action);
+            revision++;
+            return new ActionResult(200, snapshot(seat));
         }
 
-        synchronized String snapshot() {
+        private boolean waiting(String puzzleName) {
+            Instant retry = retryAfter.get(puzzleName);
+            return retry != null && Instant.now().isBefore(retry);
+        }
+
+        private int reject(String puzzleName) {
+            int failures = failedAttempts.merge(puzzleName, 1, (current, added) -> Math.min(4, current + added));
+            retryAfter.put(puzzleName, Instant.now().plusSeconds(Math.min(60, 8L << (failures - 1))));
+            return 422;
+        }
+
+        synchronized String snapshot(int seat) {
             boolean solved = progress.solvedPaths().contains("engine-room");
             String names = players.stream().map(Room::quote).collect(Collectors.joining(","));
             String completed = completion == null ? "null" : String.format(Locale.ROOT,
                     "{\"completedAt\":%s,\"durationSeconds\":%d}",
                     quote(completion.completedAt().toString()), completion.durationSeconds());
             return String.format(Locale.ROOT,
-                    "{\"code\":\"%s\",\"players\":[%s],\"revision\":%d,\"steps\":%d,\"solved\":%s,"
+                    "{\"code\":\"%s\",\"players\":[%s],\"seat\":%d,\"revision\":%d,\"steps\":%d,\"solved\":%s,"
                             + "\"power\":%s,\"message\":%s,\"location\":%s,"
-                            + "\"lanternReady\":%s,\"lanternLit\":%s,\"completion\":%s}",
-                    code, names, revision, puzzle.completedSteps(), solved, solved ? GENERATOR_POWER : "null",
+                            + "\"lanternReady\":%s,\"lanternLit\":%s,\"lanternConfirmed\":%s,"
+                            + "\"partnerLanternConfirmed\":%s,\"completion\":%s,\"manual\":%s}",
+                    code, names, seat, revision, puzzle.completedSteps(), solved, solved ? GENERATOR_POWER : "null",
                     quote(radio.message()), quote(archive.solved() ? lighthouseLocation : null),
-                    progress.finalPuzzleAvailable(), completion != null, completed);
+                    progress.finalPuzzleAvailable(), completion != null, lanternConfirmed[seat],
+                    lanternConfirmed[1 - seat], completed, quote(seat == 1
+                            ? "Μηδενική πίεση: άνοιξε την παροχή. Χαμηλή στάθμη: γέμισε την αντλία. "
+                                    + "Σταθερή ροή: εκκίνησε τη γεννήτρια. Τάση σταθερή: κλείσε τον διακόπτη δικτύου." : null));
         }
 
         private static String quote(String text) {

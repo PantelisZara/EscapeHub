@@ -127,70 +127,60 @@ class DemoServerTest {
     }
 
     @Test
-    void serverChecksTheSequenceAndRetainsProgressOnReload() throws Exception {
-        HttpResponse<String> initial = enter(player, "Άννα", "");
-        assertThat(initial.statusCode()).isEqualTo(201);
-        assertProgress(initial, 0, false);
+    void engineRejectsWrongActionsAndKeepsTheLastSafeStep() throws Exception {
+        var initial = enter(player, "Άννα", "");
         assertThat(initial.headers().firstValue("Set-Cookie").orElseThrow()).contains("HttpOnly; SameSite=Strict");
 
-        assertProgress(act(player, "open-valve", 0), 1, false);
-        assertProgress(act(player, "start-generator", 1), 0, false);
-        act(player, "open-valve", 2);
-        act(player, "prime-pump", 3);
-        HttpResponse<String> solved = act(player, "start-generator", 4);
+        try (HttpClient operator = newPlayer()) {
+            enter(operator, "Μάνος", roomCode(initial));
+            assertProgress(act(player, "open-valve", 0), 1, false);
 
-        assertThat(solved.statusCode()).isEqualTo(200);
-        assertProgress(solved, 3, true);
-        assertThat(get(player, ENGINE).body()).isEqualTo(solved.body());
-        assertThat(act(player, "start-generator", 5).body()).isEqualTo(solved.body());
+            var wrong = act(player, "vent-line", 1);
+
+            assertThat(wrong.statusCode()).isEqualTo(422);
+            assertProgress(wrong, 1, false);
+            assertThat(act(player, "prime-pump", 1).statusCode()).isEqualTo(429);
+            assertProgress(get(operator, ENGINE), 1, false);
+        }
     }
 
     @Test
-    void joiningSharesThePuzzleAndFindingWithASecondGuest() throws Exception {
+    void engineManualAndControlsBelongToDifferentPlayers() throws Exception {
         String code = roomCode(enter(player, "Άννα", ""));
-        assertProgress(act(player, "open-valve", 0), 1, false);
-        try (HttpClient other = newPlayer()) {
-            assertThat(get(other, ENGINE).statusCode()).isEqualTo(401);
-            HttpResponse<String> joined = enter(other, "Μάνος & \"Μ\"", code.toLowerCase(Locale.ROOT));
+        try (HttpClient operator = newPlayer()) {
+            assertThat(get(operator, ENGINE).statusCode()).isEqualTo(401);
+            var joined = enter(operator, "Μάνος & \"Μ\"", code.toLowerCase(Locale.ROOT));
+
             assertThat(joined.statusCode()).isEqualTo(200);
-            assertThat(joined.body()).contains("\"players\":[\"Άννα\",\"Μάνος & \\\"Μ\\\"\"]");
-            assertProgress(joined, 1, false);
-            assertThat(get(player, ENGINE).body()).isEqualTo(joined.body());
-            assertProgress(act(other, "prime-pump", 1), 2, false);
-            HttpResponse<String> solved = act(player, "start-generator", 2);
-            assertProgress(solved, 3, true);
-            assertThat(get(other, ENGINE).body()).isEqualTo(solved.body());
+            assertThat(joined.body()).contains("\"seat\":1", "Μηδενική πίεση", "Μάνος &");
+            assertThat(get(player, ENGINE).body()).contains("\"seat\":0", "\"manual\":null");
+            assertThat(act(operator, "open-valve", 0).statusCode()).isEqualTo(409);
+            solvePath(player, operator, "engine");
+            assertProgress(get(player, ENGINE), 4, true);
+            assertProgress(get(operator, ENGINE), 4, true);
         }
     }
 
     @Test
     void radioShowsPrivateSignalsAndRequiresBothSessions() throws Exception {
         assertThat(get(player, "/api/radio").statusCode()).isEqualTo(401);
-        assertThat(post(player, "/api/radio", "signal=000000").statusCode()).isEqualTo(401);
+        assertThat(post(player, "/api/radio", "signal=000").statusCode()).isEqualTo(401);
         String code = roomCode(enter(player, "Άννα", ""));
         String firstSignal = radioSignal(player);
+        assertThat(firstSignal.chars().distinct().count()).isEqualTo(3);
         assertThat(post(player, "/api/radio", "signal=" + firstSignal).statusCode()).isEqualTo(409);
 
         try (HttpClient partner = newPlayer(); HttpClient outsider = newPlayer()) {
             assertThat(enter(partner, "Άννα", code).statusCode()).isEqualTo(200);
-            String secondSignal = radioSignal(partner);
-            assertThat(firstSignal).isNotEqualTo(secondSignal);
-            assertThat(get(player, "/api/radio").body()).doesNotContain(secondSignal);
-            assertThat(get(partner, "/api/radio").body()).doesNotContain(firstSignal);
+            assertThat(get(partner, "/api/radio").body()).contains("\"signal\":null", "\"message\":null", "−−−−−");
+            assertThat(get(player, "/api/radio").body()).contains("\"key\":[]");
             assertThat(get(player, ENGINE).body()).doesNotContain("\"signal\"");
-            assertThat(post(player, "/api/radio", "signal=" + firstSignal).statusCode()).isEqualTo(422);
-            assertThat(post(player, "/api/radio", "signal=" + secondSignal + "&seat=1").statusCode()).isEqualTo(400);
+            assertThat(post(partner, "/api/radio", "signal=" + firstSignal).statusCode()).isEqualTo(409);
+            assertThat(post(player, "/api/radio", "signal=" + firstSignal + "&seat=1").statusCode()).isEqualTo(400);
 
-            assertThat(post(player, "/api/radio", "signal=" + secondSignal).statusCode()).isEqualTo(200);
-            assertThat(post(player, "/api/radio", "signal=" + secondSignal).statusCode()).isEqualTo(200);
-            assertThat(get(partner, "/api/radio").body()).contains("\"partnerConfirmed\":true");
-            assertThat(get(player, ENGINE).body()).contains("\"message\":null");
-
-            assertThat(post(partner, "/api/radio",
-                    "signal=" + firstSignal.toLowerCase(Locale.ROOT)).statusCode()).isEqualTo(200);
+            assertThat(post(player, "/api/radio", "signal=" + firstSignal).statusCode()).isEqualTo(200);
             assertThat(get(player, ENGINE).body()).contains("\"message\":\"Τρεις σύντομες αναλαμπές\"");
-            assertThat(get(partner, ENGINE).body()).isEqualTo(get(player, ENGINE).body());
-            assertThat(get(partner, "/api/radio").body()).contains("\"confirmed\":true");
+            assertThat(get(partner, ENGINE).body()).contains("\"message\":\"Τρεις σύντομες αναλαμπές\"");
             assertProgress(get(player, ENGINE), 0, false);
             assertThat(enter(outsider, "Μάνος", "").statusCode()).isEqualTo(201);
             assertThat(get(outsider, ENGINE).body()).contains("\"message\":null");
@@ -201,21 +191,24 @@ class DemoServerTest {
     void archivePublishesTheVerifiedLocationOnlyInTheSolvedRoom() throws Exception {
         String archive = "/api/archive";
         assertThat(get(player, archive).statusCode()).isEqualTo(401);
-        assertThat(post(player, archive, "marker=B").statusCode()).isEqualTo(401);
+        assertThat(post(player, archive, "coordinates=36.35779%2C25.35706").statusCode()).isEqualTo(401);
         String code = roomCode(enter(player, "Alex", ""));
         try (HttpClient partner = newPlayer(); HttpClient otherRoom = newPlayer()) {
             assertThat(enter(partner, "Dana", code).statusCode()).isEqualTo(200);
             assertThat(enter(otherRoom, "Sam", "").statusCode()).isEqualTo(201);
             var clue = get(player, archive);
             assertThat(clue.statusCode()).isEqualTo(200);
-            assertThat(clue.body()).contains("\"coordinates\":\"36.35779, 25.35706\"");
-            assertThat(clue.body()).contains("\"B\":\"36.3577023, 25.3571183\"");
-            assertThat(post(player, archive, "marker=D").statusCode()).isEqualTo(400);
-            assertThat(post(player, archive, "marker=A").statusCode()).isEqualTo(422);
-            assertThat(get(partner, ENGINE).body()).contains("\"location\":null");
+            assertThat(clue.body()).contains("\"coordinates\":null", "\"identified\":false", "Akrotiri lighthouse");
+            assertThat(get(partner, archive).body()).contains("\"title\":null");
+            assertThat(post(player, archive, "coordinates=36.35779%2C25.35706").statusCode()).isEqualTo(409);
+            assertThat(post(player, archive, "record=Q60750512").statusCode()).isEqualTo(409);
+            assertThat(post(player, archive, "coordinates=invalid").statusCode()).isEqualTo(400);
 
-            assertThat(post(player, archive, "marker=B").statusCode()).isEqualTo(200);
-            assertThat(post(partner, archive, "marker=B").statusCode()).isEqualTo(200);
+            assertThat(post(partner, archive, "record=Q60750512").statusCode()).isEqualTo(200);
+            assertThat(get(partner, archive).body()).contains("\"coordinates\":\"36.35779, 25.35706\"");
+            assertThat(get(player, archive).body()).contains("\"coordinates\":null", "\"identified\":true");
+            assertThat(post(partner, archive, "coordinates=36.35779%2C25.35706").statusCode()).isEqualTo(409);
+            assertThat(post(player, archive, "coordinates=36.35779%2C25.35706").statusCode()).isEqualTo(200);
             assertThat(get(partner, ENGINE).body()).contains("\"location\":\"36.3577023, 25.3571183\"");
             assertThat(get(otherRoom, ENGINE).body()).contains("\"location\":null");
             assertProgress(get(player, ENGINE), 0, false);
@@ -227,6 +220,42 @@ class DemoServerTest {
         var response = post(player, LANTERN, "location=36.3577023%2C25.3571183&power=240&message=signal");
 
         assertThat(response.statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    void rejectedGuessesThrottleBothPlayersWithoutAdvancingTheRoom() throws Exception {
+        String code = roomCode(enter(player, "Alex", ""));
+        try (HttpClient partner = newPlayer()) {
+            enter(partner, "Dana", code);
+            String correctSignal = radioSignal(player);
+            String wrongSignal = correctSignal.equals("000") ? "001" : "000";
+            solvePath(player, partner, "engine");
+            assertThat(post(partner, "/api/archive", "record=Q1").statusCode()).isEqualTo(422);
+            assertThat(post(partner, "/api/archive", "record=Q60750512").statusCode()).isEqualTo(429);
+            assertThat(post(player, "/api/radio", "signal=" + wrongSignal).statusCode()).isEqualTo(422);
+            assertThat(post(player, "/api/radio", "signal=" + correctSignal).statusCode()).isEqualTo(429);
+
+            assertThat(get(partner, ENGINE).body()).contains("\"location\":null", "\"message\":null",
+                    "\"lanternReady\":false");
+        }
+    }
+
+    @Test
+    void wrongLanternAnswerThrottlesBothPlayers() throws Exception {
+        String code = roomCode(enter(player, "Alex", ""));
+        try (HttpClient partner = newPlayer()) {
+            enter(partner, "Dana", code);
+            for (String path : List.of("archive", "engine", "radio")) {
+                solvePath(player, partner, path);
+            }
+
+            var wrong = post(player, LANTERN, "location=wrong&power=240&message=wrong");
+            var retry = post(partner, LANTERN, "location=wrong&power=240&message=wrong");
+
+            assertThat(wrong.statusCode()).isEqualTo(422);
+            assertThat(retry.statusCode()).isEqualTo(429);
+            assertThat(retry.body()).contains("\"lanternLit\":false", "\"completion\":null");
+        }
     }
 
     @ParameterizedTest(name = "{0}, {1}, {2}")
@@ -252,11 +281,13 @@ class DemoServerTest {
             assertThat(ready).contains("\"lanternReady\":true,\"lanternLit\":false");
             assertThat(ready).contains("\"completion\":null");
             assertThat(post(first, LANTERN, "power=240").statusCode()).isEqualTo(400);
-            var wrong = post(first, LANTERN, answer.replace("power=240", "power=241V"));
-            assertThat(wrong.statusCode()).isEqualTo(422);
-            assertThat(wrong.body()).contains("\"lanternLit\":false");
-            assertThat(wrong.body()).contains("\"completion\":null");
-            var solved = post(first, LANTERN, answer.replace("power=240", "power=" + formattedPower));
+            var firstConfirmation = post(first, LANTERN, answer.replace("power=240", "power=" + formattedPower));
+            assertThat(firstConfirmation.statusCode()).isEqualTo(200);
+            assertThat(firstConfirmation.body()).contains("\"lanternLit\":false", "\"lanternConfirmed\":true", "\"completion\":null");
+            assertThat(post(first, LANTERN, answer).body()).contains("\"lanternLit\":false", "\"completion\":null");
+            assertThat(get(partner, ENGINE).body()).contains("\"lanternConfirmed\":false", "\"partnerLanternConfirmed\":true");
+
+            var solved = post(partner, LANTERN, answer);
             assertThat(solved.statusCode()).isEqualTo(200);
             assertThat(solved.body()).contains("\"lanternLit\":true");
             var completion = COMPLETION.matcher(solved.body());
@@ -265,23 +296,25 @@ class DemoServerTest {
             assertThat(completedAt).isBetween(beforeRoom, Instant.now());
             var retry = post(partner, LANTERN, answer);
             assertThat(retry.statusCode()).isEqualTo(200);
-            assertThat(retry.body()).isEqualTo(solved.body());
-            assertThat(get(partner, ENGINE).body()).isEqualTo(solved.body());
+            assertThat(retry.body()).contains(completion.group());
+            assertThat(get(partner, ENGINE).body()).contains(completion.group());
         }
     }
 
     private void solvePath(HttpClient first, HttpClient partner, String path) throws Exception {
         switch (path) {
-            case "archive" -> assertThat(post(first, "/api/archive", "marker=B").statusCode()).isEqualTo(200);
+            case "archive" -> {
+                assertThat(post(partner, "/api/archive", "record=Q60750512").statusCode()).isEqualTo(200);
+                assertThat(post(first, "/api/archive", "coordinates=36.35779%2C25.35706").statusCode()).isEqualTo(200);
+            }
             case "engine" -> {
                 assertProgress(act(first, "open-valve", 0), 1, false);
                 assertProgress(act(first, "prime-pump", 1), 2, false);
-                assertProgress(act(first, "start-generator", 2), 3, true);
+                assertProgress(act(first, "start-generator", 2), 3, false);
+                assertProgress(act(first, "close-breaker", 3), 4, true);
             }
-            case "radio" -> {
-                assertThat(post(first, "/api/radio", "signal=" + radioSignal(partner)).statusCode()).isEqualTo(200);
-                assertThat(post(partner, "/api/radio", "signal=" + radioSignal(first)).statusCode()).isEqualTo(200);
-            }
+            case "radio" -> assertThat(post(first, "/api/radio", "signal=" + radioSignal(first))
+                    .statusCode()).isEqualTo(200);
             default -> throw new AssertionError("Unknown path " + path);
         }
     }
@@ -289,16 +322,28 @@ class DemoServerTest {
     private String radioSignal(HttpClient client) throws Exception {
         HttpResponse<String> response = get(client, "/api/radio");
         assertThat(response.statusCode()).isEqualTo(200);
-        var match = java.util.regex.Pattern.compile("\"signal\":\"([0-9A-F]{6})\"").matcher(response.body());
+        var match = Pattern.compile("\"signal\":\"([^\"]+)\"").matcher(response.body());
         assertThat(match.find()).isTrue();
-        return match.group(1);
+        String signal = match.group(1);
+        List<String> digits = List.of("−−−−−", "·−−−−", "··−−−", "···−−", "····−",
+                "·····", "−····", "−−···", "−−−··", "−−−−·");
+        StringBuilder decoded = new StringBuilder();
+        for (String pulse : signal.split(" / ")) {
+            int digit = digits.indexOf(pulse);
+            assertThat(digit).isNotNegative();
+            decoded.append(digit);
+        }
+        return decoded.toString();
     }
 
     @Test
     void separateRoomsHaveSeparateProgressAndUnknownCodesAreRejected() throws Exception {
         assertThat(enter(player, "Άννα", "DEADBEEF").statusCode()).isEqualTo(404);
         HttpResponse<String> first = enter(player, "Άννα", "");
-        act(player, "open-valve", 0);
+        try (HttpClient operator = newPlayer()) {
+            enter(operator, "Dana", roomCode(first));
+            assertProgress(act(player, "open-valve", 0), 1, false);
+        }
         try (HttpClient other = newPlayer()) {
             HttpResponse<String> second = enter(other, "Μάνος", "");
             assertThat(roomCode(first)).isNotEqualTo(roomCode(second));
@@ -332,7 +377,7 @@ class DemoServerTest {
             assertThat(enter(other, "Μάνος", code).statusCode()).isEqualTo(200);
             HttpRequest request = formRequest(ENGINE, "action=open-valve&revision=0");
             var first = player.sendAsync(request, HttpResponse.BodyHandlers.ofString());
-            var second = other.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+            var second = player.sendAsync(request, HttpResponse.BodyHandlers.ofString());
             assertThat(List.of(first.get().statusCode(), second.get().statusCode()))
                     .containsExactlyInAnyOrder(200, 409);
             assertThat(second.get().body()).isEqualTo(first.get().body());
@@ -350,17 +395,20 @@ class DemoServerTest {
             solvePath(player, other, "radio");
             assertThat(get(other, ENGINE).body()).contains("\"location\":null,\"lanternReady\":false");
 
-            var power = player.sendAsync(formRequest(ENGINE, "action=start-generator&revision=2"),
+            assertThat(post(other, "/api/archive", "record=Q60750512").statusCode()).isEqualTo(200);
+            assertProgress(act(player, "start-generator", 2), 3, false);
+            var power = player.sendAsync(formRequest(ENGINE, "action=close-breaker&revision=3"),
                     HttpResponse.BodyHandlers.ofString());
-            var location = other.sendAsync(formRequest("/api/archive", "marker=B"),
+            var location = player.sendAsync(formRequest("/api/archive", "coordinates=36.35779%2C25.35706"),
                     HttpResponse.BodyHandlers.ofString());
             assertThat(power.get().statusCode()).isEqualTo(200);
             assertThat(location.get().statusCode()).isEqualTo(200);
 
             var shared = get(player, ENGINE);
-            assertProgress(shared, 3, true);
+            assertProgress(shared, 4, true);
             assertThat(shared.body()).contains("\"location\":\"36.3577023, 25.3571183\",\"lanternReady\":true");
-            assertThat(get(other, ENGINE).body()).isEqualTo(shared.body());
+            assertThat(get(other, ENGINE).body())
+                    .contains("\"location\":\"36.3577023, 25.3571183\",\"lanternReady\":true");
         }
     }
 

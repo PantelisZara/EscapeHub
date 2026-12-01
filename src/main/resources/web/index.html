@@ -13,13 +13,13 @@
 <main class="game">
   <header class="masthead">
     <div><a class="brand catalog-back" href="/">← Αποστολές</a><h1>Το τελευταίο σήμα</h1></div>
-    <span class="edition">Φάρος Ακρωτηρίου <span>Πρώτο demo</span></span>
+    <span class="edition">Αποστολή για δύο παίκτες</span>
   </header>
   <section class="island" aria-label="Εξερεύνηση του φάρου">
     <div class="scene-art">
     <img class="landscape" src="/lighthouse.png" alt="Πέτρινος φάρος πάνω σε βραχώδες νησί, ανάμεσα στο φυλάκιο και το μηχανοστάσιο.">
     <span id="lighthouse-glow" class="lighthouse-glow" aria-hidden="true"></span>
-    <div class="opening"><p id="lighthouse-status" role="status">Ο φάρος έσβησε.</p><span id="lighthouse-hint">Ας δούμε το μηχανοστάσιο.</span></div>
+    <div class="opening"><p id="lighthouse-status" role="status">Ο φάρος έσβησε.</p></div>
     <button class="place archive" id="open-archive" disabled><span class="pin"></span><span>Φυλάκιο<small id="archive-label">Ερεύνησε</small></span></button>
     <button class="place engine" id="open-engine" disabled><span class="pin"></span><span>Μηχανοστάσιο<small id="engine-label">Ερεύνησε</small></span></button>
     <button class="place radio" id="open-radio" disabled><span class="pin"></span><span>Ασύρματος<small id="radio-label">Ερεύνησε</small></span></button>
@@ -40,7 +40,7 @@
     </section>
   </section>
   <footer class="journal" aria-label="Ευρήματα αποστολής">
-    <div class="journal-title"><span>Σημειωματάριο ομάδας</span><small id="progress">0 από 3 ευρήματα</small></div>
+    <div class="journal-title"><span>Κοινό σημειωματάριο</span><small id="progress">0 από 3 ευρήματα</small></div>
     <div class="finding empty" id="location-finding"><span class="evidence-symbol">⌖</span><span>Στίγμα<small id="location-value">Δεν βρέθηκε ακόμη</small></span></div>
     <div class="finding empty" id="power-finding"><span class="evidence-symbol">ϟ</span><span>Τροφοδοσία<small id="power-value">Δεν βρέθηκε ακόμη</small></span></div>
     <div class="finding empty" id="message-finding"><span class="evidence-symbol">≈</span><span>Μήνυμα<small id="message-value">Δεν βρέθηκε ακόμη</small></span></div>
@@ -63,7 +63,7 @@
   </div>
   <div class="room-body">
     <aside class="keeper-note">
-      <h3>Σημειωματάριο ομάδας</h3>
+      <h3>Κοινό σημειωματάριο</h3>
       <p id="lantern-location"></p>
       <p id="lantern-power"></p>
       <p id="lantern-message"></p>
@@ -90,18 +90,17 @@
   </div>
   <div class="room-body">
     <aside class="keeper-note">
-      <h3>Αρχείο φάρου Ακρωτηρίου</h3>
-      <p><strong id="archive-coordinates">—</strong></p>
-      <p>Βρες ποιο σημείο του χάρτη είναι πιο κοντά στο στίγμα του αρχείου.</p>
-      <a href="https://www.wikidata.org/wiki/Q60750512" target="_blank" rel="noopener noreferrer">Εγγραφή Wikidata</a>
+      <h3 id="archive-role">Φυλάκιο</h3>
+      <p id="archive-instructions"></p>
+      <p><strong id="archive-title-clue"></strong></p>
+      <p><strong id="archive-coordinates"></strong></p>
+
     </aside>
     <form id="archive-form" class="console archive-form">
-      <div id="archive-map" class="archive-map" aria-hidden="true" hidden></div>
-      <label for="archive-marker">Σημείο στον χάρτη</label>
-      <select id="archive-marker" name="marker" required disabled>
-        <option value="">Επίλεξε σημείο</option>
-      </select>
-      <button id="submit-marker" class="return-button" type="submit" disabled>Έλεγξε το στίγμα</button>
+      <a id="archive-search" href="https://www.wikidata.org/wiki/Special:Search" target="_blank" rel="noopener noreferrer" hidden>Αναζήτηση στο Wikidata ↗</a>
+      <label id="archive-answer-label" for="archive-answer"></label>
+      <input id="archive-answer" maxlength="60" autocomplete="off" spellcheck="false" required disabled>
+      <button id="submit-marker" class="return-button" type="submit" disabled>Διασταύρωσε την εγγραφή</button>
       <p id="archive-feedback" role="status">Φόρτωση του χάρτη…</p>
       <button id="archive-reconnect" class="text-button" type="button" hidden>Δοκίμασε ξανά</button>
       <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>
@@ -111,15 +110,19 @@
 <dialog id="engine-dialog" aria-labelledby="room-title">
   <div class="room-heading"><div><span class="brand">Δωμάτιο μηχανών</span><h2 id="room-title">Λίγη ζωή ακόμη.</h2></div><button id="close-engine" class="close-button" aria-label="Επιστροφή στον φάρο">✕</button></div>
   <div class="room-body">
-    <aside class="keeper-note"><span class="paper-clip" aria-hidden="true"></span><h3>Για την επανεκκίνηση</h3><p>Η βαλβίδα πρώτα.</p><p>Μετά, η αντλία.<br>Τελευταία, η γεννήτρια.</p><span class="note-signature">Ο φαροφύλακας</span></aside>
-    <section class="console" aria-label="Χειριστήρια μηχανοστασίου">
-      <div class="console-top"><span>Τροφοδοσία φάρου</span><span class="running-light" id="running-light">Εκτός λειτουργίας</span></div>
+    <aside class="keeper-note"><span class="paper-clip" aria-hidden="true"></span><h3>Για την επανεκκίνηση</h3><p id="engine-manual"></p>
+<span class="note-signature">Ο φαροφύλακας</span></aside>
+    <section id="engine-console" class="console" aria-label="Χειριστήρια μηχανοστασίου">
+      <div class="console-top"><span id="engine-reading">Τροφοδοσία φάρου</span><span class="running-light" id="running-light">Εκτός λειτουργίας</span></div>
       <div class="mechanisms">
         <button class="mechanism" data-action="start-generator" disabled><span class="instrument generator-symbol" aria-hidden="true"><span></span></span><span>Γεννήτρια</span><small>Εκκίνηση</small></button>
         <button class="mechanism" data-action="prime-pump" disabled><span class="instrument pump-symbol" aria-hidden="true"><span></span></span><span>Αντλία</span><small>Πλήρωση</small></button>
         <button class="mechanism" data-action="open-valve" disabled><span class="instrument valve-symbol" aria-hidden="true"><span></span></span><span>Βαλβίδα</span><small>Άνοιγμα</small></button>
+        <button class="mechanism" data-action="vent-line" disabled><span class="instrument auxiliary-symbol" aria-hidden="true">≋</span><span>Εξαέρωση</span><small>Άνοιγμα</small></button>
+        <button class="mechanism" data-action="drain-tank" disabled><span class="instrument auxiliary-symbol" aria-hidden="true">▼</span><span>Δεξαμενή</span><small>Εκκένωση</small></button>
+        <button class="mechanism" data-action="close-breaker" disabled><span class="instrument auxiliary-symbol" aria-hidden="true">ϟ</span><span>Διακόπτης</span><small>Ζεύξη</small></button>
       </div>
-      <div class="console-bottom"><span class="signal-lights" id="signal-lights" aria-label="Κανένας μηχανισμός ενεργός"><i></i><i></i><i></i></span><span id="power-display">— V</span></div>
+      <div class="console-bottom"><span class="signal-lights" id="signal-lights" aria-label="Κανένας μηχανισμός ενεργός"><i></i><i></i><i></i><i></i></span><span id="power-display">— V</span></div>
     </section>
   </div>
   <div class="room-footer"><p id="feedback" role="status" aria-live="polite">Διάβασε το σημείωμα και δοκίμασε τους μηχανισμούς.</p><button id="room-reconnect" class="text-button" hidden>Δοκίμασε ξανά</button><button id="return-island" class="return-button" hidden>Πίσω στον φάρο</button></div>
@@ -131,17 +134,22 @@
   </div>
   <div class="room-body">
     <aside class="keeper-note">
-      <h3>Το σήμα σου</h3>
+      <h3 id="radio-role">Το σήμα σου</h3>
       <p><strong id="radio-signal">—</strong></p>
-      <p>Πες το σήμα σου στον συμπαίκτη σου. Ο καθένας καταχωρίζει το σήμα του άλλου.</p>
-    </aside>
-    <form id="radio-form" class="console radio-form">
-      <label for="partner-signal">Σήμα συμπαίκτη</label>
-      <input id="partner-signal" name="signal" maxlength="6" pattern="[0-9A-Fa-f]{6}"
-             autocapitalize="characters" autocomplete="off" spellcheck="false" required disabled>
-      <button id="submit-signal" class="return-button" type="submit" disabled>Επιβεβαίωσε το σήμα</button>
-      <p id="radio-feedback" role="status">Σύνδεση με τον ασύρματο…</p>
+      <p id="radio-instructions"></p>
+      <p id="radio-feedback" role="status"></p>
       <button id="radio-reconnect" class="text-button" type="button" hidden>Δοκίμασε ξανά</button>
+
+    </aside>
+    <details id="radio-book" class="console radio-book" hidden>
+      <summary><span class="book-icon" aria-hidden="true"></span> Βιβλίο σημάτων Μορς</summary>
+      <dl id="radio-key" aria-label="Ψηφία σε κώδικα Μορς"></dl>
+    </details>
+    <form id="radio-form" class="console radio-form" hidden>
+      <label for="partner-signal">Κωδικός λήψης</label>
+      <input id="partner-signal" name="signal" maxlength="3" pattern="[0-9]{3}" inputmode="numeric" autocomplete="off" spellcheck="false" required disabled>
+      <button id="submit-signal" class="return-button" type="submit" disabled>Επιβεβαίωσε το σήμα</button>
+
     </form>
   </div>
 </dialog>
