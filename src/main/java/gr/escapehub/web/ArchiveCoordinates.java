@@ -37,7 +37,11 @@ record ArchiveCoordinates(String archive, String map) {
     }
 
     static ArchiveCoordinates live(URI wikidata, URI nominatim) throws IOException {
-        Element coordinate = readElement(wikidata, "value");
+        return live(wikidata, nominatim, endpoint -> (HttpURLConnection) endpoint.toURL().openConnection());
+    }
+
+    static ArchiveCoordinates live(URI wikidata, URI nominatim, ConnectionOpener opener) throws IOException {
+        Element coordinate = readElement(wikidata, "value", opener);
         if (!"http://www.wikidata.org/entity/Q2".equals(coordinate.getAttribute("globe"))) {
             throw new IOException("Wikidata coordinate is not on Earth");
         }
@@ -45,7 +49,7 @@ record ArchiveCoordinates(String archive, String map) {
         String longitude = degrees(coordinate, "longitude", 180);
         URI reverse = URI.create(nominatim + "?format=xml&lat=" + latitude + "&lon=" + longitude
                 + "&zoom=18&addressdetails=0&accept-language=en");
-        Element feature = readElement(reverse, "result");
+        Element feature = readElement(reverse, "result", opener);
         if (!"node".equals(feature.getAttribute("osm_type")) || !"1446175116".equals(feature.getAttribute("osm_id"))) {
             throw new IOException("OpenStreetMap did not return the lighthouse node");
         }
@@ -61,8 +65,8 @@ record ArchiveCoordinates(String archive, String map) {
         return value;
     }
 
-    private static Element readElement(URI endpoint, String name) throws IOException {
-        var connection = (HttpURLConnection) endpoint.toURL().openConnection();
+    private static Element readElement(URI endpoint, String name, ConnectionOpener opener) throws IOException {
+        var connection = opener.open(endpoint);
         connection.setInstanceFollowRedirects(false);
         connection.setConnectTimeout(5_000);
         connection.setReadTimeout(5_000);
@@ -89,5 +93,10 @@ record ArchiveCoordinates(String archive, String map) {
         } finally {
             connection.disconnect();
         }
+    }
+
+    @FunctionalInterface
+    interface ConnectionOpener {
+        HttpURLConnection open(URI endpoint) throws IOException;
     }
 }
