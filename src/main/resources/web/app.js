@@ -15,7 +15,6 @@ const roomCode = document.querySelector('#room-code');
 const roomPlayers = document.querySelector('#room-players');
 const missionCompletion = document.querySelector('#mission-completion');
 const completionDate = new Intl.DateTimeFormat('el-GR', { dateStyle: 'medium', timeStyle: 'medium' });
-const order = ['open-valve', 'prime-pump', 'start-generator'];
 const enginePath = '/api/engine-room';
 const lighthouseGlow = document.querySelector('#lighthouse-glow');
 const lantern = document.querySelector('#lantern-dialog');
@@ -28,8 +27,9 @@ const archivePath = '/api/archive';
 const archive = document.querySelector('#archive-dialog');
 const openArchive = document.querySelector('#open-archive');
 const closeArchive = document.querySelector('#close-archive');
-const archiveMarker = document.querySelector('#archive-marker');
-const archiveMap = document.querySelector('#archive-map');
+const archiveAnswer = document.querySelector('#archive-answer');
+const archiveForm = document.querySelector('#archive-form');
+const retryMessage = 'Το σύστημα κλείδωσε προσωρινά. Περίμενε λίγο και ξαναδοκίμασε.';
 const submitMarker = document.querySelector('#submit-marker');
 const archiveReconnect = document.querySelector('#archive-reconnect');
 const radioPath = '/api/radio';
@@ -42,10 +42,10 @@ const radioReconnect = document.querySelector('#radio-reconnect');
 
 let state = null;
 let archiveClue = null;
-let archiveWrong = false;
-let lanternWrong = false;
+let archiveError = 0;
+let lanternError = 0;
 let radioState = null;
-let radioWrong = false;
+let radioError = 0;
 let checked = false;
 let online = false;
 let busy = false;
@@ -58,7 +58,7 @@ openLantern.addEventListener('click', () => lantern.showModal());
 closeLantern.addEventListener('click', () => lantern.close());
 lanternReconnect.addEventListener('click', refresh);
 lanternForm.addEventListener('input', () => {
-  lanternWrong = false;
+  lanternError = 0;
   renderLantern();
 });
 openArchive.addEventListener('click', () => {
@@ -67,8 +67,8 @@ openArchive.addEventListener('click', () => {
 });
 closeArchive.addEventListener('click', () => archive.close());
 archiveReconnect.addEventListener('click', refresh);
-archiveMarker.addEventListener('change', () => {
-  archiveWrong = false;
+archiveForm.addEventListener('input', () => {
+  archiveError = 0;
   renderArchive();
 });
 openRadio.addEventListener('click', () => {
@@ -95,13 +95,19 @@ function render() {
   }
 
   const steps = state?.steps ?? 0;
+  const operator = state?.seat === 0;
+  document.querySelector('#engine-console').hidden = !operator;
+  writeText(document.querySelector('#engine-manual'), operator
+    ? 'Διάβασε τις ενδείξεις στον συμπαίκτη σου. Εκείνος έχει το εγχειρίδιο για κάθε κατάσταση.'
+    : state?.manual ?? '');
+  writeText(document.querySelector('#engine-reading'),
+    ['Πίεση μηδέν', 'Στάθμη χαμηλή', 'Ροή σταθερή', 'Τάση σταθερή', 'Δίκτυο ενεργό'][steps]);
   const solved = state?.solved ?? false;
   controls.forEach(button => {
-    button.disabled = busy || !online || !state || solved;
-    button.classList.toggle('engaged', order.indexOf(button.dataset.action) < steps);
+    button.disabled = busy || !online || !operator || state?.players.length !== 2 || solved;
   });
   document.querySelectorAll('#signal-lights i').forEach((light, index) => light.classList.toggle('on', index < steps));
-  document.querySelector('#signal-lights').setAttribute('aria-label', `${steps} από 3 μηχανισμούς ενεργοί`);
+  document.querySelector('#signal-lights').setAttribute('aria-label', `${steps} από 4 μηχανισμούς ενεργοί`);
   writeText(document.querySelector('#engine-label'), solved ? 'Έτοιμο' : 'Ερεύνησε');
   document.querySelector('#power-finding').classList.toggle('empty', !solved);
   writeText(document.querySelector('#power-value'), solved ? `${state.power} V` : 'Δεν βρέθηκε ακόμη');
@@ -141,75 +147,93 @@ function renderCompletion(completion) {
 function renderLantern() {
   const ready = !!state?.lanternReady;
   const lit = !!state?.lanternLit;
+  const confirmed = !!state?.lanternConfirmed;
   openLantern.disabled = !online || !ready;
   openLantern.classList.toggle('lit', lit);
   lighthouseGlow.classList.toggle('lit', lit);
-  lanternControls.disabled = !online || !ready || busy || lit;
-  lanternControls.hidden = lit;
+  lanternControls.disabled = !online || !ready || busy || confirmed;
+  lanternControls.hidden = confirmed;
   lanternReconnect.hidden = online;
-  writeText(document.querySelector('#lantern-label'), lit ? 'Αναμμένο' : ready ? 'Έτοιμο' : 'Κλειδωμένο');
+  writeText(document.querySelector('#lantern-label'), lit ? 'Αναμμένο' : confirmed ? 'Σε αναμονή' : ready ? 'Έτοιμο' : 'Κλειδωμένο');
   writeText(document.querySelector('#lighthouse-status'), lit ? 'Ο φάρος άναψε!' : 'Ο φάρος έσβησε.');
-  writeText(document.querySelector('#lighthouse-hint'), lit ? 'Το σήμα μεταδόθηκε.'
-    : ready ? 'Χρησιμοποίησε τα τρία ευρήματα στο φανάρι.' : 'Ας δούμε το μηχανοστάσιο.');
   writeText(document.querySelector('#lantern-location'), state?.location ?? '');
   writeText(document.querySelector('#lantern-power'), state?.power ? `${state.power} V` : '');
   writeText(document.querySelector('#lantern-message'), state?.message ?? '');
   writeText(document.querySelector('#lantern-feedback'), !online ? 'Χάθηκε η σύνδεση με το φανάρι.'
     : lit ? 'Ο φάρος άναψε! Το σήμα μεταδόθηκε.'
-    : lanternWrong ? 'Κάποιο εύρημα δεν ταιριάζει. Έλεγξε το σημειωματάριο και δοκίμασε ξανά.'
-    : 'Χρησιμοποίησε τα τρία ευρήματα της ομάδας.');
+    : confirmed ? 'Η επιβεβαίωσή σου καταγράφηκε. Περιμένεις τον συμπαίκτη σου.'
+    : lanternError === 429 ? retryMessage
+    : lanternError === 422 ? 'Κάποιο εύρημα δεν ταιριάζει. Έλεγξε το σημειωματάριο και περίμενε λίγο.'
+    : state?.partnerLanternConfirmed ? 'Ο συμπαίκτης σου επιβεβαίωσε. Καταχώρισε και εσύ τα ευρήματα.'
+    : 'Καταχωρίστε και οι δύο τα τρία κοινά ευρήματα.');
 }
 
 function renderArchive() {
-  const canSubmit = online && !busy && !!archiveClue && !state?.location;
-  archiveMarker.disabled = !canSubmit;
-  submitMarker.disabled = !canSubmit;
+  const researcher = state?.seat === 1;
+  const identified = !!archiveClue?.identified;
+  const showForm = !!archiveClue && !state?.location && researcher !== identified;
+  archiveAnswer.hidden = !showForm;
+  archiveAnswer.disabled = !showForm || !online || busy || state?.players.length !== 2;
+  const label = document.querySelector('#archive-answer-label');
+  label.hidden = !showForm;
+  writeText(label, researcher ? 'Αναγνωριστικό Wikidata (Q…) ' : 'Συντεταγμένες από το αρχείο');
+  submitMarker.hidden = !showForm;
+  submitMarker.disabled = archiveAnswer.disabled || !archiveAnswer.value.trim();
+  writeText(submitMarker, researcher ? 'Ανάκτησε το στίγμα' : 'Διασταύρωσε το στίγμα');
+  document.querySelector('#archive-search').hidden = !researcher || identified;
   archiveReconnect.hidden = online;
-  for (const point of archiveMap.children) {
-    point.classList.toggle('selected', point.textContent === archiveMarker.value);
-  }
-  writeText(document.querySelector('#archive-coordinates'), archiveClue?.coordinates ?? '—');
+  writeText(document.querySelector('#archive-role'), researcher ? 'Έρευνα στο Wikidata' : 'Βιβλίο βάρδιας');
+  writeText(document.querySelector('#archive-instructions'), researcher
+    ? 'Ο συμπαίκτης σου έχει τον τίτλο της εγγραφής. Εντόπισέ τη στο Wikidata και βρες το αναγνωριστικό της.'
+    : 'Διάβασε τον τίτλο στον συμπαίκτη σου. Όταν σου δώσει το στίγμα, γράψ’ το στη μορφή «πλάτος, μήκος» για διασταύρωση με το OpenStreetMap.');
+  writeText(document.querySelector('#archive-title-clue'), archiveClue?.title ?? '');
+  writeText(document.querySelector('#archive-coordinates'), archiveClue?.coordinates ?? '');
   writeText(document.querySelector('#archive-feedback'), !online ? 'Χάθηκε η σύνδεση με το φυλάκιο.'
-    : state?.location ? `Το στίγμα ${state.location} καταγράφηκε στο κοινό σημειωματάριο.`
-    : !archiveClue ? 'Φόρτωση του χάρτη…'
-    : archiveWrong ? 'Αυτό το σημείο δεν ταιριάζει. Σύγκρινε ξανά τις συντεταγμένες.'
-    : 'Τα σημεία περιλαμβάνουν δύο δοκιμαστικές θέσεις.');
-}
-
-function showArchiveMarkers(markers) {
-  const points = Object.entries(markers).map(([marker, coordinates]) => {
-    const [latitude, longitude] = coordinates.split(',').map(Number);
-    return { marker, coordinates, latitude, longitude };
-  });
-  const north = Math.max(...points.map(point => point.latitude));
-  const west = Math.min(...points.map(point => point.longitude));
-  const latitudeSpan = north - Math.min(...points.map(point => point.latitude));
-  const longitudeSpan = Math.max(...points.map(point => point.longitude)) - west;
-  for (const { marker, coordinates, latitude, longitude } of points) {
-    archiveMarker.add(new Option(`${marker} · ${coordinates}`, marker));
-    const point = document.createElement('span');
-    point.textContent = marker;
-    point.style.top = `${20 + 60 * (north - latitude) / latitudeSpan}%`;
-    point.style.left = `${14 + 72 * (longitude - west) / longitudeSpan}%`;
-    archiveMap.append(point);
-  }
-  archiveMap.hidden = false;
+    : state?.location ? `Το διασταυρωμένο στίγμα ${state.location} καταγράφηκε στο κοινό σημειωματάριο.`
+    : !archiveClue ? 'Φόρτωση αρχείου…'
+    : state.players.length < 2 ? 'Περιμένεις τον δεύτερο παίκτη.'
+    : archiveError === 429 ? retryMessage
+    : archiveError === 422 ? 'Η καταχώριση δεν ταιριάζει. Περίμενε λίγο πριν ξαναδοκιμάσεις.'
+    : identified ? 'Η εγγραφή βρέθηκε. Μοιραστείτε το στίγμα.'
+    : researcher ? 'Αναζήτησε την εγγραφή του φάρου.'
+    : 'Περιμένεις την ταυτοποίηση της εγγραφής.');
 }
 
 function renderRadio() {
-  const canConfirm = online && !busy && radioState?.ready && !radioState.confirmed;
+  const listener = state?.seat === 0;
+  const canConfirm = listener && online && !busy && radioState?.ready && !radioState.message;
+  radioForm.hidden = !listener;
+  const book = document.querySelector('#radio-book');
+  book.hidden = listener || !radioState?.key.length;
+  const key = document.querySelector('#radio-key');
+  if (book.hidden) {
+    key.replaceChildren();
+    book.open = false;
+  } else if (!key.childElementCount) {
+    radioState.key.forEach((code, digit) => {
+      const term = document.createElement('dt');
+      const value = document.createElement('dd');
+      term.textContent = digit;
+      value.textContent = code;
+      key.append(term, value);
+    });
+  }
   partnerSignal.disabled = !canConfirm;
   submitSignal.disabled = !canConfirm;
   radioReconnect.hidden = online;
+  document.querySelector('#radio-signal').hidden = !listener;
+  writeText(document.querySelector('#radio-role'), listener ? 'Παλμοί λήψης' : 'Καταχώριση λήψης');
+  writeText(document.querySelector('#radio-instructions'), listener
+    ? 'Διάβασε τις ομάδες παλμών στον συμπαίκτη σου. Καταχώρισε τα ψηφία που θα σου πει, με τη σειρά.'
+    : 'Άνοιξε το βιβλίο Μορς. Αντιστοίχισε κάθε ομάδα παλμών που σου διαβάζει ο συμπαίκτης σου σε ένα ψηφίο και πες του ποιο είναι.');
   writeText(document.querySelector('#radio-signal'), radioState?.signal ?? '—');
   writeText(document.querySelector('#radio-feedback'), !online ? 'Χάθηκε η σύνδεση με τον ασύρματο.'
     : !radioState ? 'Σύνδεση με τον ασύρματο…'
-    : radioState.message ? `Το μήνυμα αποκωδικοποιήθηκε. ${radioState.message}.`
+    : radioState.message ? `Το μήνυμα καταγράφηκε. ${radioState.message}.`
     : !radioState.ready ? 'Περιμένεις τον δεύτερο παίκτη.'
-    : radioState.confirmed ? 'Το σήμα επιβεβαιώθηκε. Περιμένεις τον συμπαίκτη σου.'
-    : radioWrong ? 'Το σήμα δεν ταιριάζει. Έλεγξε τους χαρακτήρες με τον συμπαίκτη σου.'
-    : radioState.partnerConfirmed ? 'Ο συμπαίκτης σου επιβεβαίωσε το σήμα. Είναι η σειρά σου.'
-    : 'Καταχώρισε το σήμα του συμπαίκτη σου.');
+    : radioError === 429 ? retryMessage
+    : radioError === 422 ? 'Ο κωδικός απορρίφθηκε. Περίμενε λίγο πριν ξαναδοκιμάσεις.'
+    : '');
 }
 
 function showConnection(connected, message) {
@@ -224,14 +248,12 @@ function showMissingRoom() {
   const lostRoom = !!state;
   state = null;
   archiveClue = null;
-  archiveWrong = false;
-  lanternWrong = false;
+  archiveError = 0;
+  lanternError = 0;
   lanternForm.reset();
-  archiveMarker.length = 1;
-  archiveMap.replaceChildren();
-  archiveMap.hidden = true;
+  archiveAnswer.value = '';
   radioState = null;
-  radioWrong = false;
+  radioError = 0;
   partnerSignal.value = '';
   checked = true;
   if (room.open) room.close();
@@ -249,15 +271,17 @@ function showDisconnected() {
   render();
 }
 
-function acceptState(next, action, stale = false) {
+function acceptState(next, action, status = 200) {
   const changed = !online || state?.revision !== next.revision;
   state = next;
   checked = true;
   showConnection(true, 'Η κοινή πρόοδος κρατιέται όσο ο φάρος είναι ανοιχτός.');
   if (changed || action) {
     writeText(feedback, state.solved ? `Η γεννήτρια ζωντάνεψε. Βρήκατε τη ρύθμιση των ${state.power} V.`
-      : stale ? 'Η πρόοδος άλλαξε. Έλεγξε τους μηχανισμούς και δοκίμασε ξανά.'
-      : action && state.steps === 0 ? 'Κάτι δεν πήγε σωστά. Ξεκίνα ξανά από τη βαλβίδα.'
+      : status === 409 ? 'Η πρόοδος άλλαξε. Έλεγξε τις ενδείξεις και δοκίμασε ξανά.'
+      : status === 429 ? retryMessage
+      : status === 422 ? 'Ο μηχανισμός απορρίφθηκε. Η τελευταία ασφαλής ρύθμιση διατηρείται.'
+      : state.seat === 1 ? 'Ο συμπαίκτης σου χειρίζεται τον πίνακα. Ζήτησέ του τις ενδείξεις.'
       : state.steps > 0 ? 'Ο μηχανισμός αποκρίθηκε. Συνέχισε.'
       : 'Διάβασε το σημείωμα και δοκίμασε τους μηχανισμούς.');
   }
@@ -282,23 +306,24 @@ async function loadState() {
     }
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     acceptState(await response.json());
-    if (archive.open && !archiveClue) {
-      const clue = await fetch(archivePath, { signal: AbortSignal.timeout(6000) });
-      if (clue.status === 401) {
-        showMissingRoom();
-        return;
-      }
-      if (!clue.ok) throw new Error(`HTTP ${clue.status}`);
-      archiveClue = await clue.json();
-      showArchiveMarkers(archiveClue.markers);
-      renderArchive();
-    }
+    if (archive.open && !archiveClue?.identified) await loadArchive();
     if (radio.open) {
       await acceptRadio(await fetch(radioPath, { signal: AbortSignal.timeout(6000) }));
     }
   } catch {
     showDisconnected();
   }
+}
+
+async function loadArchive() {
+  const response = await fetch(archivePath, { signal: AbortSignal.timeout(6000) });
+  if (response.status === 401) {
+    showMissingRoom();
+    return;
+  }
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  archiveClue = await response.json();
+  renderArchive();
 }
 
 lanternForm.addEventListener('submit', async event => {
@@ -309,14 +334,14 @@ lanternForm.addEventListener('submit', async event => {
   render();
   try {
     await pendingRefresh;
-    if (!online || !state?.lanternReady || state.lanternLit) return;
+    if (!online || !state?.lanternReady || state.lanternConfirmed) return;
     const response = await postForm('/api/lantern', findings);
     if (response.status === 401) {
       showMissingRoom();
       return;
     }
-    if (!response.ok && response.status !== 409 && response.status !== 422) throw new Error(`HTTP ${response.status}`);
-    lanternWrong = response.status === 422;
+    if (!response.ok && ![409, 422, 429].includes(response.status)) throw new Error(`HTTP ${response.status}`);
+    lanternError = response.status;
     acceptState(await response.json());
   } catch {
     showDisconnected();
@@ -325,29 +350,34 @@ lanternForm.addEventListener('submit', async event => {
     render();
     if (lantern.open) {
       if (!online) lanternReconnect.focus();
-      else if (state?.lanternLit) closeLantern.focus();
+      else if (state?.lanternConfirmed) closeLantern.focus();
       else document.querySelector('#final-location').focus();
     }
   }
 });
 
-document.querySelector('#archive-form').addEventListener('submit', async event => {
+archiveForm.addEventListener('submit', async event => {
   event.preventDefault();
   if (submitMarker.disabled) return;
-  const marker = archiveMarker.value;
+  const selection = state.seat === 1
+    ? { record: archiveAnswer.value } : { coordinates: archiveAnswer.value };
   busy = true;
   render();
   try {
     await pendingRefresh;
     if (!state || !online || state.location) return;
-    const response = await postForm(archivePath, { marker });
+    const response = await postForm(archivePath, selection);
     if (response.status === 401) {
       showMissingRoom();
       return;
     }
-    if (!response.ok && response.status !== 422) throw new Error(`HTTP ${response.status}`);
-    archiveWrong = response.status === 422;
+    if (!response.ok && ![409, 422, 429].includes(response.status)) throw new Error(`HTTP ${response.status}`);
+    archiveError = response.status;
     acceptState(await response.json());
+    if (response.ok) {
+      archiveAnswer.value = '';
+      await loadArchive();
+    }
   } catch {
     showDisconnected();
   } finally {
@@ -356,7 +386,7 @@ document.querySelector('#archive-form').addEventListener('submit', async event =
     if (archive.open) {
       if (!online) archiveReconnect.focus();
       else if (state?.location) closeArchive.focus();
-      else archiveMarker.focus();
+      else if (!archiveAnswer.hidden) archiveAnswer.focus();
     }
   }
 });
@@ -366,7 +396,7 @@ async function acceptRadio(response) {
     showMissingRoom();
     return;
   }
-  if (!response.ok && response.status !== 409 && response.status !== 422) {
+  if (!response.ok && ![409, 422, 429].includes(response.status)) {
     throw new Error(`HTTP ${response.status}`);
   }
   radioState = await response.json();
@@ -384,9 +414,9 @@ radioForm.addEventListener('submit', async event => {
     await pendingRefresh;
     if (!state || !online) return;
     const response = await postForm(radioPath, { signal });
-    radioWrong = response.status === 422;
+    radioError = response.status;
     await acceptRadio(response);
-    if (radioState?.confirmed) partnerSignal.value = '';
+    if (radioState?.message) partnerSignal.value = '';
   } catch {
     showDisconnected();
   } finally {
@@ -419,8 +449,8 @@ async function act(action, button) {
       showMissingRoom();
       return;
     }
-    if (!response.ok && response.status !== 409) throw new Error(`HTTP ${response.status}`);
-    acceptState(await response.json(), action, response.status === 409);
+    if (!response.ok && ![409, 422, 429].includes(response.status)) throw new Error(`HTTP ${response.status}`);
+    acceptState(await response.json(), action, response.status);
   } catch {
     // The POST may have reached the server. Refresh before allowing another action.
     showDisconnected();
