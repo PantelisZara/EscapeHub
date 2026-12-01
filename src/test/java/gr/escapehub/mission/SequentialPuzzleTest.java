@@ -2,16 +2,13 @@ package gr.escapehub.mission;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
-import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class SequentialPuzzleTest {
     private static final List<String> STEPS = List.of("open-valve", "prime-pump", "start-generator");
@@ -22,31 +19,56 @@ class SequentialPuzzleTest {
     }
 
     @Test
-    void onlyTheCompleteSequenceRevealsPowerAndSolvesThePath() {
+    void partialSequenceDoesNotRevealPower() {
         SequentialPuzzle puzzle = engineRoom();
 
-        assertEquals(Optional.empty(), puzzle.act("open-valve"));
-        assertEquals(Optional.empty(), puzzle.act("prime-pump"));
-        assertEquals(2, puzzle.completedSteps());
-        assertEquals(Set.of(), mission.solvedPaths());
-        assertEquals(Optional.of("power:240"), puzzle.act("start-generator"));
-        assertEquals(Set.of("engine-room"), mission.solvedPaths());
-        assertFalse(mission.finalPuzzleAvailable());
+        var afterValve = puzzle.act("open-valve");
+        var afterPump = puzzle.act("prime-pump");
+
+        assertThat(afterValve).isEmpty();
+        assertThat(afterPump).isEmpty();
+        assertThat(puzzle.completedSteps()).isEqualTo(2);
+        assertThat(mission.solvedPaths()).isEmpty();
     }
 
     @Test
-    void wrongActionResetsTheAttemptAndAllowsAFullRetry() {
+    void completingTheSequenceRevealsPowerAndSolvesOnlyTheEngineRoom() {
+        SequentialPuzzle puzzle = engineRoom();
+        puzzle.act("open-valve");
+        puzzle.act("prime-pump");
+
+        var finding = puzzle.act("start-generator");
+
+        assertThat(finding).contains("power:240");
+        assertThat(mission.solvedPaths()).containsExactly("engine-room");
+        assertThat(mission.finalPuzzleAvailable()).isFalse();
+    }
+
+    @Test
+    void wrongActionResetsTheAttemptWithoutSolvingThePath() {
         SequentialPuzzle puzzle = engineRoom();
         puzzle.act("open-valve");
 
-        assertEquals(Optional.empty(), puzzle.act("start-generator"));
-        assertEquals(0, puzzle.completedSteps());
-        assertEquals(Optional.empty(), puzzle.act("prime-pump"));
-        assertEquals(Set.of(), mission.solvedPaths());
+        var finding = puzzle.act("start-generator");
+
+        assertThat(finding).isEmpty();
+        assertThat(puzzle.completedSteps()).isZero();
+        assertThat(mission.solvedPaths()).isEmpty();
+    }
+
+    @Test
+    void aFullRetryCanSolveThePathAfterAReset() {
+        SequentialPuzzle puzzle = engineRoom();
+        puzzle.act("open-valve");
+        puzzle.act("start-generator");
+        puzzle.act("prime-pump");
 
         puzzle.act("open-valve");
         puzzle.act("prime-pump");
-        assertEquals(Optional.of("power:240"), puzzle.act("start-generator"));
+        var finding = puzzle.act("start-generator");
+
+        assertThat(finding).contains("power:240");
+        assertThat(mission.solvedPaths()).containsExactly("engine-room");
     }
 
     @ParameterizedTest
@@ -55,10 +77,10 @@ class SequentialPuzzleTest {
         SequentialPuzzle puzzle = engineRoom();
 
         for (String action : order) {
-            assertEquals(Optional.empty(), puzzle.act(action));
+            assertThat(puzzle.act(action)).isEmpty();
         }
 
-        assertEquals(Set.of(), mission.solvedPaths());
+        assertThat(mission.solvedPaths()).isEmpty();
     }
 
     static Stream<List<String>> wrongOrders() {
@@ -75,10 +97,10 @@ class SequentialPuzzleTest {
         SequentialPuzzle puzzle = engineRoom();
         puzzle.act("open-valve");
 
-        assertEquals(Optional.empty(), puzzle.act("open-valve"));
-        assertEquals(0, puzzle.completedSteps());
-        assertEquals(Optional.empty(), puzzle.act("power:240"));
-        assertEquals(Set.of(), mission.solvedPaths());
+        assertThat(puzzle.act("open-valve")).isEmpty();
+        assertThat(puzzle.completedSteps()).isEqualTo(0);
+        assertThat(puzzle.act("power:240")).isEmpty();
+        assertThat(mission.solvedPaths()).isEmpty();
     }
 
     @Test
@@ -86,10 +108,10 @@ class SequentialPuzzleTest {
         SequentialPuzzle puzzle = engineRoom();
         STEPS.forEach(puzzle::act);
 
-        assertEquals(Optional.of("power:240"), puzzle.act("start-generator"));
-        assertEquals(Optional.of("power:240"), puzzle.act("open-valve"));
-        assertEquals(3, puzzle.completedSteps());
-        assertEquals(Set.of("engine-room"), mission.solvedPaths());
+        assertThat(puzzle.act("start-generator")).contains("power:240");
+        assertThat(puzzle.act("open-valve")).contains("power:240");
+        assertThat(puzzle.completedSteps()).isEqualTo(3);
+        assertThat(mission.solvedPaths()).containsExactlyInAnyOrder("engine-room");
     }
 
     @Test
@@ -102,8 +124,8 @@ class SequentialPuzzleTest {
         second.act("prime-pump");
         first.act("start-generator");
 
-        assertEquals(Set.of(), mission.solvedPaths());
-        assertEquals(Set.of(), other.solvedPaths());
+        assertThat(mission.solvedPaths()).isEmpty();
+        assertThat(other.solvedPaths()).isEmpty();
     }
 
     @Test
@@ -111,23 +133,21 @@ class SequentialPuzzleTest {
         MissionProgress other = new MissionProgress(List.of("lens"));
         SequentialPuzzle puzzle = new SequentialPuzzle(other, "lens", List.of("turn", "turn"), "lens:aligned");
 
-        assertEquals(Optional.empty(), puzzle.act("turn"));
-        assertEquals(Optional.of("lens:aligned"), puzzle.act("turn"));
-        assertEquals(Set.of("lens"), other.solvedPaths());
+        assertThat(puzzle.act("turn")).isEmpty();
+        assertThat(puzzle.act("turn")).contains("lens:aligned");
+        assertThat(other.solvedPaths()).containsExactlyInAnyOrder("lens");
     }
 
     @Test
     void unknownPathIsRejectedBeforeAnyActions() {
-        assertThrows(IllegalArgumentException.class,
-                () -> new SequentialPuzzle(mission, "unknown", STEPS, "power:240"));
-        assertEquals(Set.of(), mission.solvedPaths());
+        assertThatThrownBy(() -> new SequentialPuzzle(mission, "unknown", STEPS, "power:240")).isInstanceOf(IllegalArgumentException.class);
+        assertThat(mission.solvedPaths()).isEmpty();
     }
 
     @ParameterizedTest
     @MethodSource("invalidSteps")
     void emptyOrBlankSequenceIsRejected(List<String> steps) {
-        assertThrows(IllegalArgumentException.class,
-                () -> new SequentialPuzzle(mission, "engine-room", steps, "power:240"));
+        assertThatThrownBy(() -> new SequentialPuzzle(mission, "engine-room", steps, "power:240")).isInstanceOf(IllegalArgumentException.class);
     }
 
     static Stream<List<String>> invalidSteps() {
@@ -136,8 +156,7 @@ class SequentialPuzzleTest {
 
     @Test
     void blankFindingIsRejected() {
-        assertThrows(IllegalArgumentException.class,
-                () -> new SequentialPuzzle(mission, "engine-room", STEPS, " "));
+        assertThatThrownBy(() -> new SequentialPuzzle(mission, "engine-room", STEPS, " ")).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
@@ -148,7 +167,7 @@ class SequentialPuzzleTest {
 
         STEPS.forEach(puzzle::act);
 
-        assertEquals(Set.of("engine-room"), mission.solvedPaths());
+        assertThat(mission.solvedPaths()).containsExactlyInAnyOrder("engine-room");
     }
 
     @Test
@@ -156,8 +175,8 @@ class SequentialPuzzleTest {
         SequentialPuzzle puzzle = engineRoom();
         puzzle.act("open-valve");
 
-        assertThrows(NullPointerException.class, () -> puzzle.act(null));
-        assertEquals(1, puzzle.completedSteps());
-        assertEquals(Set.of(), mission.solvedPaths());
+        assertThatThrownBy(() -> puzzle.act(null)).isInstanceOf(NullPointerException.class);
+        assertThat(puzzle.completedSteps()).isEqualTo(1);
+        assertThat(mission.solvedPaths()).isEmpty();
     }
 }

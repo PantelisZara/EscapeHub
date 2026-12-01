@@ -9,13 +9,12 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class MissionProgressTest {
     private static final List<String> LIGHTHOUSE_PATHS = List.of("archive", "engine-room", "radio");
@@ -24,9 +23,9 @@ class MissionProgressTest {
     void newMissionOffersThreePathsAndLocksTheFinalPuzzle() {
         MissionProgress mission = new MissionProgress(LIGHTHOUSE_PATHS);
 
-        assertEquals(LIGHTHOUSE_PATHS, mission.availablePaths());
-        assertTrue(mission.solvedPaths().isEmpty());
-        assertFalse(mission.finalPuzzleAvailable());
+        assertThat(mission.availablePaths()).isEqualTo(LIGHTHOUSE_PATHS);
+        assertThat(mission.solvedPaths()).isEmpty();
+        assertThat(mission.finalPuzzleAvailable()).isFalse();
     }
 
     @ParameterizedTest
@@ -36,9 +35,9 @@ class MissionProgressTest {
 
         mission.recordSolved(firstPath);
 
-        assertEquals(Set.of(firstPath), mission.solvedPaths());
-        assertEquals(LIGHTHOUSE_PATHS, mission.availablePaths());
-        assertFalse(mission.finalPuzzleAvailable());
+        assertThat(mission.solvedPaths()).containsExactlyInAnyOrder(firstPath);
+        assertThat(mission.availablePaths()).isEqualTo(LIGHTHOUSE_PATHS);
+        assertThat(mission.finalPuzzleAvailable()).isFalse();
     }
 
     @ParameterizedTest
@@ -47,17 +46,43 @@ class MissionProgressTest {
         MissionProgress mission = new MissionProgress(LIGHTHOUSE_PATHS);
 
         mission.recordSolved(order.get(0));
-        assertFalse(mission.finalPuzzleAvailable());
+        assertThat(mission.finalPuzzleAvailable()).isFalse();
         mission.recordSolved(order.get(1));
-        assertFalse(mission.finalPuzzleAvailable());
+        assertThat(mission.finalPuzzleAvailable()).isFalse();
         mission.recordSolved(order.get(2));
 
-        assertTrue(mission.finalPuzzleAvailable());
-        assertEquals(Set.copyOf(LIGHTHOUSE_PATHS), mission.solvedPaths());
+        assertThat(mission.finalPuzzleAvailable()).isTrue();
+        assertThat(mission.solvedPaths()).containsExactlyInAnyOrderElementsOf(LIGHTHOUSE_PATHS);
     }
 
     static Stream<List<String>> pathOrders() {
         return Stream.of(LIGHTHOUSE_PATHS, List.of("radio", "archive", "engine-room"));
+    }
+
+    @ParameterizedTest(name = "archive={0}, engine={1}, radio={2} → lantern ready={3}")
+    @CsvSource({
+        "false, false, false, false",
+        "true,  false, false, false",
+        "false, true,  false, false",
+        "false, false, true,  false",
+        "true,  true,  false, false",
+        "true,  false, true,  false",
+        "false, true,  true,  false",
+        "true,  true,  true,  true"
+    })
+    void lanternReadinessRequiresEveryPath(boolean archive, boolean engine, boolean radio, boolean ready) {
+        MissionProgress mission = new MissionProgress(LIGHTHOUSE_PATHS);
+        if (archive) {
+            mission.recordSolved("archive");
+        }
+        if (engine) {
+            mission.recordSolved("engine-room");
+        }
+        if (radio) {
+            mission.recordSolved("radio");
+        }
+
+        assertThat(mission.finalPuzzleAvailable()).isEqualTo(ready);
     }
 
     @Test
@@ -68,8 +93,8 @@ class MissionProgressTest {
         mission.recordSolved("archive");
         mission.recordSolved("archive");
 
-        assertEquals(Set.of("archive"), mission.solvedPaths());
-        assertFalse(mission.finalPuzzleAvailable());
+        assertThat(mission.solvedPaths()).containsExactlyInAnyOrder("archive");
+        assertThat(mission.finalPuzzleAvailable()).isFalse();
     }
 
     @Test
@@ -79,18 +104,18 @@ class MissionProgressTest {
         mission.recordSolved("archive");
         Set<String> currentSnapshot = mission.solvedPaths();
 
-        assertTrue(earlierSnapshot.isEmpty());
-        assertThrows(UnsupportedOperationException.class, () -> currentSnapshot.add("radio"));
-        assertEquals(Set.of("archive"), mission.solvedPaths());
+        assertThat(earlierSnapshot).isEmpty();
+        assertThatThrownBy(() -> currentSnapshot.add("radio")).isInstanceOf(UnsupportedOperationException.class);
+        assertThat(mission.solvedPaths()).containsExactlyInAnyOrder("archive");
     }
 
     @Test
     void nullPathDoesNotChangeProgress() {
         MissionProgress mission = new MissionProgress(LIGHTHOUSE_PATHS);
 
-        assertThrows(NullPointerException.class, () -> mission.recordSolved(null));
-        assertTrue(mission.solvedPaths().isEmpty());
-        assertFalse(mission.finalPuzzleAvailable());
+        assertThatThrownBy(() -> mission.recordSolved(null)).isInstanceOf(NullPointerException.class);
+        assertThat(mission.solvedPaths()).isEmpty();
+        assertThat(mission.finalPuzzleAvailable()).isFalse();
     }
 
     @Test
@@ -100,8 +125,8 @@ class MissionProgressTest {
 
         first.recordSolved("radio");
 
-        assertTrue(second.solvedPaths().isEmpty());
-        assertFalse(second.finalPuzzleAvailable());
+        assertThat(second.solvedPaths()).isEmpty();
+        assertThat(second.finalPuzzleAvailable()).isFalse();
     }
 
     @Test
@@ -126,8 +151,8 @@ class MissionProgressTest {
             second.get(5, TimeUnit.SECONDS);
         }
 
-        assertEquals(Set.copyOf(LIGHTHOUSE_PATHS), mission.solvedPaths());
-        assertTrue(mission.finalPuzzleAvailable());
+        assertThat(mission.solvedPaths()).containsExactlyInAnyOrderElementsOf(LIGHTHOUSE_PATHS);
+        assertThat(mission.finalPuzzleAvailable()).isTrue();
     }
 
     @Test
@@ -135,11 +160,11 @@ class MissionProgressTest {
         MissionProgress mission = new MissionProgress(List.of("lens", "logbook"));
 
         mission.recordSolved("logbook");
-        assertFalse(mission.finalPuzzleAvailable());
+        assertThat(mission.finalPuzzleAvailable()).isFalse();
         mission.recordSolved("lens");
 
-        assertTrue(mission.finalPuzzleAvailable());
-        assertEquals(List.of("lens", "logbook"), mission.availablePaths());
+        assertThat(mission.finalPuzzleAvailable()).isTrue();
+        assertThat(mission.availablePaths()).isEqualTo(List.of("lens", "logbook"));
     }
 
     @Test
@@ -149,9 +174,9 @@ class MissionProgressTest {
 
         paths.clear();
 
-        assertEquals(LIGHTHOUSE_PATHS, mission.availablePaths());
-        assertFalse(mission.finalPuzzleAvailable());
-        assertThrows(UnsupportedOperationException.class, () -> mission.availablePaths().clear());
+        assertThat(mission.availablePaths()).isEqualTo(LIGHTHOUSE_PATHS);
+        assertThat(mission.finalPuzzleAvailable()).isFalse();
+        assertThatThrownBy(() -> mission.availablePaths().clear()).isInstanceOf(UnsupportedOperationException.class);
     }
 
     @ParameterizedTest
@@ -159,15 +184,15 @@ class MissionProgressTest {
     void unknownPathCannotAdvanceProgress(String path) {
         MissionProgress mission = new MissionProgress(LIGHTHOUSE_PATHS);
 
-        assertThrows(IllegalArgumentException.class, () -> mission.recordSolved(path));
-        assertTrue(mission.solvedPaths().isEmpty());
-        assertFalse(mission.finalPuzzleAvailable());
+        assertThatThrownBy(() -> mission.recordSolved(path)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(mission.solvedPaths()).isEmpty();
+        assertThat(mission.finalPuzzleAvailable()).isFalse();
     }
 
     @ParameterizedTest
     @MethodSource("invalidPaths")
     void invalidMissionDataIsRejected(List<String> paths) {
-        assertThrows(IllegalArgumentException.class, () -> new MissionProgress(paths));
+        assertThatThrownBy(() -> new MissionProgress(paths)).isInstanceOf(IllegalArgumentException.class);
     }
 
     static Stream<List<String>> invalidPaths() {
