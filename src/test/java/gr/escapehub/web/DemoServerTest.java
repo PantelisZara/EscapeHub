@@ -188,36 +188,48 @@ class DemoServerTest {
     }
 
     @Test
-    void archivePublishesTheVerifiedLocationOnlyInTheSolvedRoom() throws Exception {
+    void archiveWeatherAndSettingAreVisibleOnlyToTheCorrectPlayers() throws Exception {
         String archive = "/api/archive";
         assertThat(get(player, archive).statusCode()).isEqualTo(401);
-        assertThat(post(player, archive, "coordinates=36.35779%2C25.35706").statusCode()).isEqualTo(401);
+        assertThat(post(player, archive, "setting=3").statusCode()).isEqualTo(401);
         String code = roomCode(enter(player, "Alex", ""));
         try (HttpClient partner = newPlayer(); HttpClient otherRoom = newPlayer()) {
             assertThat(enter(partner, "Dana", code).statusCode()).isEqualTo(200);
             assertThat(enter(otherRoom, "Sam", "").statusCode()).isEqualTo(201);
             var clue = get(player, archive);
             assertThat(clue.statusCode()).isEqualTo(200);
-            assertThat(clue.body()).contains("\"coordinates\":null", "\"identified\":false", "Akrotiri lighthouse");
+            assertThat(clue.body()).contains("\"report\":[]", "\"identified\":false", "Akrotiri lighthouse");
             assertThat(get(partner, archive).body()).contains("\"title\":null");
-            assertThat(post(player, archive, "coordinates=36.35779%2C25.35706").statusCode()).isEqualTo(409);
+            assertThat(post(player, archive, "setting=3").statusCode()).isEqualTo(409);
             assertThat(post(player, archive, "record=Q60750512").statusCode()).isEqualTo(409);
-            assertThat(post(player, archive, "coordinates=invalid").statusCode()).isEqualTo(400);
+            assertThat(post(player, archive, "setting=invalid").statusCode()).isEqualTo(400);
 
             assertThat(post(partner, archive, "record=Q60750512").statusCode()).isEqualTo(200);
-            assertThat(get(partner, archive).body()).contains("\"coordinates\":\"36.35779, 25.35706\"");
-            assertThat(get(player, archive).body()).contains("\"coordinates\":null", "\"identified\":true");
-            assertThat(post(partner, archive, "coordinates=36.35779%2C25.35706").statusCode()).isEqualTo(409);
-            assertThat(post(player, archive, "coordinates=36.35779%2C25.35706").statusCode()).isEqualTo(200);
-            assertThat(get(partner, ENGINE).body()).contains("\"location\":\"36.35779, 25.35706\"");
-            assertThat(get(otherRoom, ENGINE).body()).contains("\"location\":null");
+            assertThat(get(partner, archive).body()).contains("\"hour\":17,\"gust\":60.8,\"direction\":\"Β\"");
+            assertThat(get(player, archive).body()).contains("\"report\":[]", "\"identified\":true");
+            assertThat(post(partner, archive, "setting=3").statusCode()).isEqualTo(409);
+            assertThat(post(player, archive, "setting=3").statusCode()).isEqualTo(200);
+            assertThat(get(partner, ENGINE).body()).contains("\"setting\":\"3\"");
+            assertThat(get(otherRoom, ENGINE).body()).contains("\"setting\":null");
             assertProgress(get(player, ENGINE), 0, false);
         }
     }
 
     @Test
+    void playAllowsFramingWikidataAndLeavesTheCatalogClosedToFrames() throws Exception {
+        var play = get(player, "/play");
+        var catalog = get(player, "/");
+
+        assertThat(play.headers().firstValue("Content-Security-Policy"))
+                .hasValueSatisfying(policy -> assertThat(policy).contains("frame-src https://www.wikidata.org"));
+        assertThat(play.body()).contains("id=\"wikidata-frame\"", "sandbox=\"allow-forms allow-scripts allow-same-origin\"");
+        assertThat(catalog.headers().firstValue("Content-Security-Policy"))
+                .hasValueSatisfying(policy -> assertThat(policy).contains("frame-src 'none'"));
+    }
+
+    @Test
     void completingTheLanternRequiresARoomSession() throws Exception {
-        var response = post(player, LANTERN, "location=36.35779%2C25.35706&power=240&message=signal");
+        var response = post(player, LANTERN, "setting=3&power=240&message=signal");
 
         assertThat(response.statusCode()).isEqualTo(401);
     }
@@ -235,7 +247,7 @@ class DemoServerTest {
             assertThat(post(player, "/api/radio", "signal=" + wrongSignal).statusCode()).isEqualTo(422);
             assertThat(post(player, "/api/radio", "signal=" + correctSignal).statusCode()).isEqualTo(429);
 
-            assertThat(get(partner, ENGINE).body()).contains("\"location\":null", "\"message\":null",
+            assertThat(get(partner, ENGINE).body()).contains("\"setting\":null", "\"message\":null",
                     "\"lanternReady\":false");
         }
     }
@@ -249,8 +261,8 @@ class DemoServerTest {
                 solvePath(player, partner, path);
             }
 
-            var wrong = post(player, LANTERN, "location=wrong&power=240&message=wrong");
-            var retry = post(partner, LANTERN, "location=wrong&power=240&message=wrong");
+            var wrong = post(player, LANTERN, "setting=wrong&power=240&message=wrong");
+            var retry = post(partner, LANTERN, "setting=wrong&power=240&message=wrong");
 
             assertThat(wrong.statusCode()).isEqualTo(422);
             assertThat(retry.statusCode()).isEqualTo(429);
@@ -267,7 +279,7 @@ class DemoServerTest {
                 solvePath(player, partner, path);
             }
 
-            var rejected = post(player, LANTERN, "location=36.35779%2C25.35706&power=240&message="
+            var rejected = post(player, LANTERN, "setting=3&power=240&message="
                     + URLEncoder.encode("Τρεις σύντομες αναλαμπές", StandardCharsets.UTF_8));
 
             assertThat(rejected.statusCode()).isEqualTo(422);
@@ -276,7 +288,7 @@ class DemoServerTest {
     }
 
     @Test
-    void lanternRequiresWikidataCoordinatesInsteadOfMapCoordinates() throws Exception {
+    void lanternRequiresTheWeatherDerivedSetting() throws Exception {
         String code = roomCode(enter(player, "Alex", ""));
         try (HttpClient partner = newPlayer()) {
             enter(partner, "Dana", code);
@@ -285,7 +297,7 @@ class DemoServerTest {
                 solvePath(player, partner, path);
             }
 
-            var rejected = post(player, LANTERN, "location=36.3577023%2C25.3571183&power=240&message=" + signal);
+            var rejected = post(player, LANTERN, "setting=4&power=240&message=" + signal);
 
             assertThat(rejected.statusCode()).isEqualTo(422);
             assertThat(rejected.body()).contains("\"lanternLit\":false", "\"completion\":null");
@@ -301,7 +313,7 @@ class DemoServerTest {
             String code = roomCode(enter(first, "Alex", ""));
             assertThat(enter(partner, "Dana", code).statusCode()).isEqualTo(200);
             String signal = radioSignal(first);
-            String answer = "location=36.35779%2C25.35706&power=240&message=" + signal;
+            String answer = "setting=3&power=240&message=" + signal;
             for (String path : List.of(firstPath, secondPath, thirdPath)) {
                 var early = post(first, LANTERN, answer);
                 assertThat(early.statusCode()).isEqualTo(409);
@@ -310,7 +322,7 @@ class DemoServerTest {
             }
             var ready = get(partner, ENGINE).body();
             assertThat(ready).contains("\"power\":240,\"message\":\"" + signal + "\","
-                    + "\"location\":\"36.35779, 25.35706\"");
+                    + "\"setting\":\"3\"");
             assertThat(ready).contains("\"lanternReady\":true,\"lanternLit\":false");
             assertThat(ready).contains("\"completion\":null");
             assertThat(post(first, LANTERN, "power=240").statusCode()).isEqualTo(400);
@@ -338,7 +350,7 @@ class DemoServerTest {
         switch (path) {
             case "archive" -> {
                 assertThat(post(partner, "/api/archive", "record=Q60750512").statusCode()).isEqualTo(200);
-                assertThat(post(first, "/api/archive", "coordinates=36.35779%2C25.35706").statusCode()).isEqualTo(200);
+                assertThat(post(first, "/api/archive", "setting=3").statusCode()).isEqualTo(200);
             }
             case "engine" -> {
                 assertProgress(act(first, "open-valve", 0), 1, false);
@@ -426,22 +438,22 @@ class DemoServerTest {
             assertProgress(act(player, "open-valve", 0), 1, false);
             assertProgress(act(player, "prime-pump", 1), 2, false);
             solvePath(player, other, "radio");
-            assertThat(get(other, ENGINE).body()).contains("\"location\":null,\"lanternReady\":false");
+            assertThat(get(other, ENGINE).body()).contains("\"setting\":null,\"lanternReady\":false");
 
             assertThat(post(other, "/api/archive", "record=Q60750512").statusCode()).isEqualTo(200);
             assertProgress(act(player, "start-generator", 2), 3, false);
             var power = player.sendAsync(formRequest(ENGINE, "action=close-breaker&revision=3"),
                     HttpResponse.BodyHandlers.ofString());
-            var location = player.sendAsync(formRequest("/api/archive", "coordinates=36.35779%2C25.35706"),
+            var setting = player.sendAsync(formRequest("/api/archive", "setting=3"),
                     HttpResponse.BodyHandlers.ofString());
             assertThat(power.get().statusCode()).isEqualTo(200);
-            assertThat(location.get().statusCode()).isEqualTo(200);
+            assertThat(setting.get().statusCode()).isEqualTo(200);
 
             var shared = get(player, ENGINE);
             assertProgress(shared, 4, true);
-            assertThat(shared.body()).contains("\"location\":\"36.35779, 25.35706\",\"lanternReady\":true");
+            assertThat(shared.body()).contains("\"setting\":\"3\",\"lanternReady\":true");
             assertThat(get(other, ENGINE).body())
-                    .contains("\"location\":\"36.35779, 25.35706\",\"lanternReady\":true");
+                    .contains("\"setting\":\"3\",\"lanternReady\":true");
         }
     }
 

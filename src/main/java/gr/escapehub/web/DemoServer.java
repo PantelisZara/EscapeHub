@@ -38,7 +38,6 @@ public final class DemoServer implements AutoCloseable {
     private static final List<String> MECHANISMS = List.of("open-valve", "prime-pump", "start-generator", "close-breaker");
     private static final Set<String> ENGINE_CONTROLS = Set.of(
             "open-valve", "prime-pump", "start-generator", "vent-line", "drain-tank", "close-breaker");
-    private static final String LIGHTHOUSE_RECORD = "Q60750512";
     private static final List<String> MORSE_DIGITS = List.of(
             "−−−−−", "·−−−−", "··−−−", "···−−", "····−",
             "·····", "−····", "−−···", "−−−··", "−−−−·");
@@ -49,8 +48,7 @@ public final class DemoServer implements AutoCloseable {
             "/fonts/GFSDidot-Regular.ttf", "fonts/GFSDidot-Regular.ttf",
             "/fonts/GFSNeohellenic.ttf", "fonts/GFSNeohellenic.ttf");
     private final HttpServer server;
-    private final String archiveClue;
-    private final String lighthouseLocation;
+    private final ArchiveWeather weather;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final SecureRandom random = new SecureRandom();
     private final Map<String, Room> rooms = new HashMap<>();
@@ -62,13 +60,13 @@ public final class DemoServer implements AutoCloseable {
     }
 
     DemoServer(int port, Path accountFile) throws IOException {
-        this("127.0.0.1", port, ArchiveCoordinates.snapshot(), accountFile);
+        this("127.0.0.1", port, ArchiveWeather.snapshot(), accountFile);
     }
 
-    private DemoServer(String bindAddress, int port, ArchiveCoordinates coordinates, Path accountFile) throws IOException {
+    private DemoServer(String bindAddress, int port, ArchiveWeather weather, Path accountFile)
+            throws IOException {
         accounts = new AccountRegistry(accountFile);
-        archiveClue = coordinates.archive();
-        lighthouseLocation = coordinates.archive();
+        this.weather = weather;
         server = HttpServer.create(new InetSocketAddress(bindAddress, port), 0);
         server.setExecutor(executor);
         server.createContext("/", this::handle);
@@ -89,9 +87,9 @@ public final class DemoServer implements AutoCloseable {
     public static void main(String[] args) throws IOException {
         String bindAddress = System.getenv().getOrDefault("ESCAPEHUB_BIND_ADDRESS", "127.0.0.1");
         boolean liveArchive = Boolean.parseBoolean(System.getenv("ESCAPEHUB_LIVE_ARCHIVE"));
-        ArchiveCoordinates coordinates = ArchiveCoordinates.load(liveArchive);
+        ArchiveWeather weather = ArchiveWeather.load(liveArchive);
         DemoServer demo = new DemoServer(bindAddress, args.length == 0 ? 8080 : Integer.parseInt(args[0]),
-                coordinates, accountFile());
+                weather, accountFile());
         Runtime.getRuntime().addShutdownHook(new Thread(demo::close));
         demo.start();
         System.out.println("EscapeHub: " + demo.url());
@@ -101,9 +99,10 @@ public final class DemoServer implements AutoCloseable {
         try (exchange) {
             exchange.getResponseHeaders().set("Cache-Control", "no-store");
             exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
-            exchange.getResponseHeaders().set("Content-Security-Policy",
-                    "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
             String path = exchange.getRequestURI().getPath();
+            exchange.getResponseHeaders().set("Content-Security-Policy",
+                    "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; frame-src "
+                            + (path.equals("/play") ? "https://www.wikidata.org" : "'none'"));
             String method = exchange.getRequestMethod();
             if (path.equals("/api/room")) {
                 enterRoom(exchange, method);
@@ -221,7 +220,7 @@ public final class DemoServer implements AutoCloseable {
             while (rooms.containsKey(newCode)) {
                 newCode = HexFormat.of().withUpperCase().toHexDigits(random.nextInt());
             }
-            room = new Room(newCode, newSignal(), archiveClue, lighthouseLocation);
+            room = new Room(newCode, newSignal(), weather);
             rooms.put(newCode, room);
         } else {
             room = rooms.get(code);
@@ -322,13 +321,12 @@ public final class DemoServer implements AutoCloseable {
             return;
         }
         String record = form.getOrDefault("record", "").strip().toUpperCase(Locale.ROOT);
-        String coordinates = form.getOrDefault("coordinates", "").strip().replaceAll("\\s*,\\s*", ", ");
-        if (form.size() != 1 || !(record.matches("Q[1-9][0-9]{0,15}")
-                || coordinates.matches("-?[0-9]{1,3}(?:\\.[0-9]{1,15})?, -?[0-9]{1,3}(?:\\.[0-9]{1,15})?"))) {
+        String setting = form.getOrDefault("setting", "").strip();
+        if (form.size() != 1 || !(record.matches("Q[1-9][0-9]{0,15}") || setting.matches("[1-8]"))) {
             respond(exchange, 400, "text/plain", "Invalid archive entry");
             return;
         }
-        ActionResult result = room.confirmArchive(guest.seat(), record, coordinates);
+        ActionResult result = room.confirmArchive(guest.seat(), record, setting);
         respond(exchange, result.status(), "application/json", result.body());
     }
 
@@ -346,7 +344,7 @@ public final class DemoServer implements AutoCloseable {
         if (form == null) {
             return;
         }
-        if (!form.keySet().equals(Set.of("location", "power", "message"))
+        if (!form.keySet().equals(Set.of("setting", "power", "message"))
                 || form.values().stream().anyMatch(String::isBlank)) {
             respond(exchange, 400, "text/plain", "Three findings required");
             return;
@@ -437,9 +435,9 @@ public final class DemoServer implements AutoCloseable {
         private final SequentialPuzzle puzzle = new SequentialPuzzle(
                 progress, "engine-room", MECHANISMS, "power:" + GENERATOR_POWER);
         private final ArchivePuzzle archive;
-        private final String archiveCoordinates;
+        private final ArchiveWeather weather;
         private final RadioPuzzle radio;
-        private final String lighthouseLocation;
+        private final String lanternSetting;
         private final long startedNanos = System.nanoTime();
         private long revision;
         private boolean archiveIdentified;
@@ -448,11 +446,11 @@ public final class DemoServer implements AutoCloseable {
         private final boolean[] lanternConfirmed = new boolean[MAX_PLAYERS];
         private Completion completion;
 
-        Room(String code, String signal, String archiveCoordinates, String lighthouseLocation) {
+        Room(String code, String signal, ArchiveWeather weather) {
             this.code = code;
-            this.lighthouseLocation = lighthouseLocation;
-            this.archiveCoordinates = archiveCoordinates;
-            archive = new ArchivePuzzle(progress, archiveCoordinates);
+            this.weather = weather;
+            lanternSetting = weather.setting();
+            archive = new ArchivePuzzle(progress, lanternSetting);
             radio = new RadioPuzzle(progress, signal);
         }
 
@@ -475,9 +473,9 @@ public final class DemoServer implements AutoCloseable {
             return new ActionResult(accepted ? 200 : reject("radio"), radioSnapshot(seat));
         }
 
-        synchronized ActionResult confirmArchive(int seat, String record, String coordinates) {
+        synchronized ActionResult confirmArchive(int seat, String record, String setting) {
             if (players.size() < MAX_PLAYERS || (!record.isEmpty() && seat != 1)
-                    || (!coordinates.isEmpty() && (seat != 0 || !archiveIdentified))) {
+                    || (!setting.isEmpty() && (seat != 0 || !archiveIdentified))) {
                 return new ActionResult(409, snapshot(seat));
             }
             if (waiting("archive")) {
@@ -485,18 +483,28 @@ public final class DemoServer implements AutoCloseable {
             }
             boolean accepted;
             if (!record.isEmpty()) {
-                archiveIdentified |= LIGHTHOUSE_RECORD.equals(record);
+                archiveIdentified |= ArchiveWeather.RECORD_ID.equals(record);
                 accepted = archiveIdentified;
             } else {
-                accepted = archive.solved() || archive.confirm(coordinates);
+                accepted = archive.solved() || archive.confirm(setting);
             }
             return new ActionResult(accepted ? 200 : reject("archive"), snapshot(seat));
         }
 
         synchronized String archiveSnapshot(int seat) {
-            String coordinates = seat == 1 && archiveIdentified ? archiveCoordinates : null;
-            return "{\"identified\":" + archiveIdentified + ",\"coordinates\":" + quote(coordinates)
-                    + ",\"title\":" + quote(seat == 0 ? "Akrotiri lighthouse" : null) + "}";
+            String report = seat == 1 && archiveIdentified ? weather.hours().stream()
+                    .map(hour -> "{\"hour\":" + hour.hour() + ",\"gust\":" + hour.gust()
+                            + ",\"direction\":" + quote(hour.direction()) + "}")
+                    .collect(Collectors.joining(",")) : "";
+            String compass = seat == 0 ? ArchiveWeather.DIRECTIONS.stream().map(Room::quote)
+                    .collect(Collectors.joining(",")) : "";
+            String positions = seat == 0 ? ArchiveWeather.POSITIONS.stream().map(Object::toString)
+                    .collect(Collectors.joining(",")) : "";
+            return "{\"identified\":" + archiveIdentified + ",\"date\":" + quote(ArchiveWeather.DATE.toString())
+                    + ",\"title\":" + quote(seat == 0 ? ArchiveWeather.RECORD_TITLE : null)
+                    + ",\"window\":" + (seat == 0 ? quote(ArchiveWeather.START_HOUR + ":00–"
+                            + ArchiveWeather.END_HOUR + ":00") : "null")
+                    + ",\"directions\":[" + compass + "],\"positions\":[" + positions + "],\"report\":[" + report + "]}";
         }
 
         synchronized ActionResult lightLantern(int seat, Map<String, String> findings) {
@@ -509,9 +517,9 @@ public final class DemoServer implements AutoCloseable {
             if (waiting("lantern")) {
                 return new ActionResult(429, snapshot(seat));
             }
-            String location = findings.get("location").strip().replaceAll("\\s*,\\s*", ", ");
+            String setting = findings.get("setting").strip();
             String power = findings.get("power").strip().replaceFirst("(?i)\\h*v$", "");
-            if (!lighthouseLocation.equals(location) || !GENERATOR_POWER.equals(power)
+            if (!lanternSetting.equals(setting) || !GENERATOR_POWER.equals(power)
                     || !radio.message().equalsIgnoreCase(findings.get("message").strip())) {
                 return new ActionResult(reject("lantern"), snapshot(seat));
             }
@@ -571,11 +579,11 @@ public final class DemoServer implements AutoCloseable {
                     quote(completion.completedAt().toString()), completion.durationSeconds());
             return String.format(Locale.ROOT,
                     "{\"code\":\"%s\",\"players\":[%s],\"seat\":%d,\"revision\":%d,\"steps\":%d,\"solved\":%s,"
-                            + "\"power\":%s,\"message\":%s,\"location\":%s,"
+                            + "\"power\":%s,\"message\":%s,\"setting\":%s,"
                             + "\"lanternReady\":%s,\"lanternLit\":%s,\"lanternConfirmed\":%s,"
                             + "\"partnerLanternConfirmed\":%s,\"completion\":%s,\"manual\":%s}",
                     code, names, seat, revision, puzzle.completedSteps(), solved, solved ? GENERATOR_POWER : "null",
-                    quote(radio.message()), quote(archive.solved() ? lighthouseLocation : null),
+                    quote(radio.message()), quote(archive.solved() ? lanternSetting : null),
                     progress.finalPuzzleAvailable(), completion != null, lanternConfirmed[seat],
                     lanternConfirmed[1 - seat], completed, quote(seat == 1
                             ? "Μηδενική πίεση: άνοιξε την παροχή. Χαμηλή στάθμη: γέμισε την αντλία. "
@@ -583,7 +591,9 @@ public final class DemoServer implements AutoCloseable {
         }
 
         private static String quote(String text) {
-            return text == null ? "null" : "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+            return text == null ? "null" : "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"")
+                    .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+                    .replace("\b", "\\b").replace("\f", "\\f") + "\"";
         }
     }
 }

@@ -11,6 +11,8 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -19,15 +21,15 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
-class ArchiveCoordinatesTest {
+class ArchiveWeatherTest {
     private static final URI WIKIDATA = URI.create("https://wikidata.example/coordinates");
-    private static final URI NOMINATIM = URI.create("https://nominatim.example/reverse");
+    private static final URI OPEN_METEO = URI.create("https://weather.example/archive");
 
-    private final ArchiveCoordinates.ConnectionOpener opener = mock(ArchiveCoordinates.ConnectionOpener.class);
+    private final ArchiveWeather.ConnectionOpener opener = mock(ArchiveWeather.ConnectionOpener.class);
     private final HttpURLConnection connection = mock(HttpURLConnection.class);
 
     @Test
-    void liveLookupPassesTheWikidataCoordinatesToNominatim() throws IOException {
+    void liveLookupPassesTheWikidataCoordinatesToOpenMeteo() throws IOException {
         var query = new AtomicReference<String>();
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/wikidata", exchange -> reply(exchange,
@@ -35,26 +37,26 @@ class ArchiveCoordinatesTest {
                         + " globe=\"http://www.wikidata.org/entity/Q2\"/></api>"));
         server.createContext("/reverse", exchange -> {
             query.set(exchange.getRequestURI().getQuery());
-            reply(exchange, "<reversegeocode><result osm_type=\"node\" osm_id=\"1446175116\""
-                    + " lat=\"36.3577023\" lon=\"25.3571183\"/></reversegeocode>");
+            reply(exchange, fixture());
         });
         server.start();
         try {
             String origin = "http://127.0.0.1:" + server.getAddress().getPort();
-            var coordinates = ArchiveCoordinates.live(URI.create(origin + "/wikidata"), URI.create(origin + "/reverse"));
-            assertThat(query.get()).isEqualTo("format=xml&lat=36.35780&lon=25.35707&zoom=18&addressdetails=0&accept-language=en");
-            assertThat(coordinates).isEqualTo(new ArchiveCoordinates("36.35780, 25.35707", "36.3577023, 25.3571183"));
+            var coordinates = ArchiveWeather.live(URI.create(origin + "/wikidata"), URI.create(origin + "/reverse"), ArchiveWeather::open);
+            assertThat(query.get()).contains("latitude=36.35780", "longitude=25.35707",
+                    "start_date=2024-11-23", "hourly=wind_gusts_10m,wind_direction_10m");
+            assertThat(coordinates.setting()).isEqualTo("3");
         } finally {
             server.stop(0);
         }
     }
 
     @Test
-    void skipsReverseLookupWhenWikidataReturnsAnHttpError() throws IOException {
+    void skipsWeatherLookupWhenWikidataReturnsAnHttpError() throws IOException {
         when(opener.open(WIKIDATA)).thenReturn(connection);
         when(connection.getResponseCode()).thenReturn(503);
 
-        assertThatThrownBy(() -> ArchiveCoordinates.live(WIKIDATA, NOMINATIM, opener))
+        assertThatThrownBy(() -> ArchiveWeather.live(WIKIDATA, OPEN_METEO, opener))
                 .isInstanceOf(IOException.class)
                 .hasMessageContaining("HTTP 503");
         verify(opener).open(WIKIDATA);
@@ -67,7 +69,7 @@ class ArchiveCoordinatesTest {
         when(connection.getResponseCode()).thenReturn(200);
         when(connection.getInputStream()).thenThrow(new SocketTimeoutException("Read timed out"));
 
-        assertThatThrownBy(() -> ArchiveCoordinates.live(WIKIDATA, NOMINATIM, opener))
+        assertThatThrownBy(() -> ArchiveWeather.live(WIKIDATA, OPEN_METEO, opener))
                 .isInstanceOf(SocketTimeoutException.class);
     }
 
@@ -77,9 +79,34 @@ class ArchiveCoordinatesTest {
         when(connection.getResponseCode()).thenReturn(200);
         when(connection.getInputStream()).thenReturn(new ByteArrayInputStream("<api/>".getBytes(StandardCharsets.UTF_8)));
 
-        assertThatThrownBy(() -> ArchiveCoordinates.live(WIKIDATA, NOMINATIM, opener))
+        assertThatThrownBy(() -> ArchiveWeather.live(WIKIDATA, OPEN_METEO, opener))
                 .isInstanceOf(IOException.class)
-                .hasMessageContaining("Expected one value");
+                .hasMessageContaining("Expected one Wikidata coordinate");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"348, 3", "90, 2", "225, 5"})
+    void directionOfThePeakGustDeterminesTheRequiredSetting(int degrees, String setting) throws IOException {
+        String weather = fixture().replace("T17:00,60.8,348", "T17:00,60.8," + degrees);
+
+        var archive = ArchiveWeather.parseWeather(weather);
+
+        assertThat(archive.setting()).isEqualTo(setting);
+    }
+
+    @Test
+    void rejectsAnAmbiguousPeakGust() throws IOException {
+        String weather = fixture().replace("T16:00,55.8,330", "T16:00,60.8,330");
+
+        assertThatThrownBy(() -> ArchiveWeather.parseWeather(weather))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("ambiguous peak");
+    }
+
+    private static String fixture() throws IOException {
+        try (var resource = ArchiveWeatherTest.class.getResourceAsStream("/data/akrotiri-weather.csv")) {
+            return new String(resource.readAllBytes(), StandardCharsets.UTF_8);
+        }
     }
 
     private static void reply(HttpExchange exchange, String xml) throws IOException {
