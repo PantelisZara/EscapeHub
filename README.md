@@ -27,6 +27,8 @@ docker compose up --pull always
 java -cp target/classes gr.escapehub.web.DemoServer
 ```
 
+Για ζωντανή ανάκτηση στο Φυλάκιο, όρισε `$env:ESCAPEHUB_LIVE_ARCHIVE = "true"` σε PowerShell ή `export ESCAPEHUB_LIVE_ARCHIVE=true` σε Linux/macOS πριν ξεκινήσεις τη Java. [Πηγές του Φυλακίου](docs/snapshots/README.md)
+
 ## Παιχνίδι
 
 Άνοιξε το [παιχνίδι](http://127.0.0.1:8080) και δημιούργησε δωμάτιο. Στον ίδιο υπολογιστή, ο δεύτερος παίκτης ανοίγει [ξεχωριστή διεύθυνση](http://localhost:8080) και χρησιμοποιεί τον ίδιο κωδικό δωματίου.

@@ -111,7 +111,7 @@ h1 { font-size:38px; }
 .build-info code { display:inline-block; max-width:9ch; overflow:hidden; text-overflow:ellipsis; vertical-align:bottom; white-space:nowrap; }
 .mission-completion:not(:empty) { margin-bottom:8px; color:var(--brass); font-variant-numeric:tabular-nums; }
 .room-details:not([hidden]) { display:flex; gap:4px 20px; flex-wrap:wrap; margin-bottom:5px; font-size:16px; overflow-wrap:anywhere; }
-.radio-form:not([hidden]), .archive-form, .lantern-form, .lantern-form fieldset:not([hidden]) { display:grid; gap:12px; justify-items:start; }
+.radio-form:not([hidden]), .archive-form:not([hidden]), .lantern-form, .lantern-form fieldset:not([hidden]) { display:grid; gap:12px; justify-items:start; }
 .radio-form input, .archive-form input, .lantern-form input { width:100%; padding:8px 10px; font:inherit; background:#142733; color:var(--ink); border:1px solid #718692; }
 .radio-form input { max-width:12ch; }
 .lantern-form fieldset { width:100%; min-width:0; padding:0; border:0; }
@@ -140,7 +140,6 @@ h2 { font-size:36px; }
 .running-light.on { color:var(--brass); }
 .mechanisms { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin:28px 0; }
 .mechanism { display:flex; align-items:center; flex-direction:column; background:transparent; border:0; border-radius:3px; padding:8px 2px 12px; font-size:17px; }
-.mechanism small { color:#b5c5c4; font-size:14px; margin-top:6px; }
 .mechanism:not(:disabled):hover { background:#ffffff08; }
 .mechanism:disabled { opacity:.5; }
 .mechanism.engaged { opacity:1; color:var(--brass); }
@@ -204,3 +203,17 @@ h2 { font-size:36px; }
   .radio-book[open] dl { animation:open-radio-book 180ms ease-out; }
   @keyframes open-radio-book { from { opacity:0; transform:translateY(-5px); } to { opacity:1; transform:translateY(0); } }
 }
+
+.archive-console { min-width:0; }
+.archive-search { min-height:44px; margin-bottom:16px; }
+#wikidata-dialog { width:min(1080px,96vw); }
+#wikidata-frame { display:block; width:100%; height:min(66vh,660px); border:0; background:#fff; }
+#archive-report h3 { margin:0; }
+.archive-report-scroll { max-height:16rem; overflow:auto; }
+.archive-report-scroll table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+.archive-report-scroll th, .archive-report-scroll td { text-align:left; padding:8px; border-bottom:1px solid #78918f66; }
+.archive-report-scroll th { position:sticky; top:0; background:#203b43; }
+.archive-compass:not([hidden]) { display:grid; grid-template-columns:repeat(4, auto); gap:4px 8px; }
+.archive-compass dd { margin:0; font-weight:bold; }
+
+#archive-report a { color:var(--brass); }

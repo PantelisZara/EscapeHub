@@ -113,11 +113,11 @@ function render() {
   writeText(document.querySelector('#power-value'), solved ? `${state.power} V` : 'Δεν βρέθηκε ακόμη');
   writeText(document.querySelector('#power-display'), solved ? `${state.power} V` : '— V');
   const message = state?.message;
-  const location = state?.location;
-  writeText(document.querySelector('#progress'), `${Number(solved) + Number(!!message) + Number(!!location)} από 3 ευρήματα`);
-  document.querySelector('#location-finding').classList.toggle('empty', !location);
-  writeText(document.querySelector('#location-value'), location ?? 'Δεν βρέθηκε ακόμη');
-  writeText(document.querySelector('#archive-label'), location ? 'Στίγμα βρέθηκε' : 'Ερεύνησε');
+  const setting = state?.setting;
+  writeText(document.querySelector('#progress'), `${Number(solved) + Number(!!message) + Number(!!setting)} από 3 ευρήματα`);
+  document.querySelector('#location-finding').classList.toggle('empty', !setting);
+  writeText(document.querySelector('#location-value'), setting ? `Θέση ${setting}` : 'Δεν βρέθηκε ακόμη');
+  writeText(document.querySelector('#archive-label'), setting ? 'Ρύθμιση βρέθηκε' : 'Ερεύνησε');
   document.querySelector('#message-finding').classList.toggle('empty', !message);
   writeText(document.querySelector('#message-value'), message ?? 'Δεν βρέθηκε ακόμη');
   writeText(document.querySelector('#radio-label'), message ? 'Μήνυμα βρέθηκε' : 'Ερεύνησε');
@@ -156,7 +156,7 @@ function renderLantern() {
   lanternReconnect.hidden = online;
   writeText(document.querySelector('#lantern-label'), lit ? 'Αναμμένο' : confirmed ? 'Σε αναμονή' : ready ? 'Έτοιμο' : 'Κλειδωμένο');
   writeText(document.querySelector('#lighthouse-status'), lit ? 'Ο φάρος άναψε!' : 'Ο φάρος έσβησε.');
-  writeText(document.querySelector('#lantern-location'), state?.location ?? '');
+  writeText(document.querySelector('#lantern-location'), state?.setting ? `Θέση ${state.setting}` : '');
   writeText(document.querySelector('#lantern-power'), state?.power ? `${state.power} V` : '');
   writeText(document.querySelector('#lantern-message'), state?.message ?? '');
   writeText(document.querySelector('#lantern-feedback'), !online ? 'Χάθηκε η σύνδεση με το φανάρι.'
@@ -168,35 +168,76 @@ function renderLantern() {
     : 'Καταχωρίστε και οι δύο τα τρία κοινά ευρήματα.');
 }
 
+const archiveSearch = document.querySelector('#archive-search');
+const wikidataDialog = document.querySelector('#wikidata-dialog');
+const wikidataFrame = document.querySelector('#wikidata-frame');
+archiveSearch.addEventListener('click', () => {
+  if (!wikidataFrame.hasAttribute('src')) {
+    wikidataFrame.src = 'https://www.wikidata.org/wiki/Special:Search';
+  }
+  wikidataDialog.showModal();
+});
+document.querySelector('#close-wikidata').addEventListener('click', () => wikidataDialog.close());
+wikidataDialog.addEventListener('close', () => {
+  if (!archiveAnswer.disabled) archiveAnswer.focus();
+});
+
+const archiveReport = document.querySelector('#archive-report');
+const archiveHours = document.querySelector('#archive-hours');
+const archiveCompass = document.querySelector('#archive-compass');
+
 function renderArchive() {
   const researcher = state?.seat === 1;
   const identified = !!archiveClue?.identified;
-  const showForm = !!archiveClue && !state?.location && researcher !== identified;
-  archiveAnswer.hidden = !showForm;
+  const showForm = !!archiveClue && !state?.setting && researcher !== identified;
+  archiveForm.hidden = !showForm;
   archiveAnswer.disabled = !showForm || !online || busy || state?.players.length !== 2;
-  const label = document.querySelector('#archive-answer-label');
-  label.hidden = !showForm;
-  writeText(label, researcher ? 'Αναγνωριστικό Wikidata (Q…) ' : 'Συντεταγμένες από το αρχείο');
-  submitMarker.hidden = !showForm;
+  archiveAnswer.inputMode = researcher ? 'text' : 'numeric';
+  archiveAnswer.pattern = researcher ? '[Qq][1-9][0-9]{0,15}' : '[1-8]';
+  archiveAnswer.maxLength = researcher ? 17 : 1;
+  writeText(document.querySelector('#archive-answer-label'), researcher ? 'Αναγνωριστικό Wikidata (Q…)' : 'Θέση φαναριού (1–8)');
   submitMarker.disabled = archiveAnswer.disabled || !archiveAnswer.value.trim();
-  writeText(submitMarker, researcher ? 'Ανάκτησε το στίγμα' : 'Διασταύρωσε το στίγμα');
-  document.querySelector('#archive-search').hidden = !researcher || identified;
+  writeText(submitMarker, researcher ? 'Άνοιξε το δελτίο' : 'Καταχώρισε τη ρύθμιση');
+  archiveSearch.hidden = !researcher || identified;
+  archiveReport.hidden = !researcher || !archiveClue?.report.length;
+  archiveCompass.hidden = researcher || !archiveClue?.directions.length;
   archiveReconnect.hidden = online;
-  writeText(document.querySelector('#archive-role'), researcher ? 'Έρευνα στο Wikidata' : 'Βιβλίο βάρδιας');
+  writeText(document.querySelector('#archive-role'), researcher ? 'Αρχείο καταγραφών' : 'Βιβλίο βάρδιας');
   writeText(document.querySelector('#archive-instructions'), researcher
-    ? 'Ο συμπαίκτης σου έχει τον τίτλο της εγγραφής. Εντόπισέ τη στο Wikidata και βρες το αναγνωριστικό της.'
-    : 'Διάβασε τον τίτλο στον συμπαίκτη σου. Όταν σου δώσει το στίγμα, γράψ’ το στη μορφή «πλάτος, μήκος» για διασταύρωση με το OpenStreetMap.');
+    ? 'Ο συμπαίκτης σου έχει τον τίτλο της εγγραφής και το χρονικό παράθυρο που σας ενδιαφέρει.'
+    : archiveClue?.window ? `Το σήμα χάθηκε στη δυνατότερη ριπή μεταξύ ${archiveClue.window}. Η διεύθυνση του ανέμου την ίδια ώρα ορίζει τη θέση του φαναριού.` : '');
   writeText(document.querySelector('#archive-title-clue'), archiveClue?.title ?? '');
-  writeText(document.querySelector('#archive-coordinates'), archiveClue?.coordinates ?? '');
+  writeText(document.querySelector('#archive-window'), !researcher && archiveClue?.date
+    ? `Βάρδια · ${archiveClue.date.split('-').reverse().join('/')}` : '');
   writeText(document.querySelector('#archive-feedback'), !online ? 'Χάθηκε η σύνδεση με το φυλάκιο.'
-    : state?.location ? `Το διασταυρωμένο στίγμα ${state.location} καταγράφηκε στο κοινό σημειωματάριο.`
+    : state?.setting ? `Η θέση ${state.setting} καταγράφηκε στο κοινό σημειωματάριο.`
     : !archiveClue ? 'Φόρτωση αρχείου…'
     : state.players.length < 2 ? 'Περιμένεις τον δεύτερο παίκτη.'
     : archiveError === 429 ? retryMessage
     : archiveError === 422 ? 'Η καταχώριση δεν ταιριάζει. Περίμενε λίγο πριν ξαναδοκιμάσεις.'
-    : identified ? 'Η εγγραφή βρέθηκε. Μοιραστείτε το στίγμα.'
-    : researcher ? 'Αναζήτησε την εγγραφή του φάρου.'
-    : 'Περιμένεις την ταυτοποίηση της εγγραφής.');
+    : identified ? 'Το δελτίο της βάρδιας είναι διαθέσιμο στον παίκτη της έρευνας.'
+    : researcher ? '' : 'Περιμένεις την εγγραφή του φάρου.');
+}
+
+function renderArchiveData() {
+  archiveCompass.replaceChildren();
+  archiveClue.directions.forEach((direction, index) => {
+    const term = document.createElement('dt');
+    const value = document.createElement('dd');
+    term.textContent = direction;
+    value.textContent = archiveClue.positions[index];
+    archiveCompass.append(term, value);
+  });
+  archiveHours.replaceChildren();
+  const number = new Intl.NumberFormat('el-GR', { minimumFractionDigits: 1 });
+  for (const reading of archiveClue.report) {
+    const row = archiveHours.insertRow();
+    for (const value of [
+      `${String(reading.hour).padStart(2, '0')}:00`, number.format(reading.gust), reading.direction,
+    ]) {
+      row.insertCell().textContent = value;
+    }
+  }
 }
 
 function renderRadio() {
@@ -252,6 +293,8 @@ function showMissingRoom() {
   lanternError = 0;
   lanternForm.reset();
   archiveAnswer.value = '';
+  if (wikidataDialog.open) wikidataDialog.close();
+  wikidataFrame.removeAttribute('src');
   radioState = null;
   radioError = 0;
   partnerSignal.value = '';
@@ -322,7 +365,10 @@ async function loadArchive() {
     return;
   }
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  archiveClue = await response.json();
+  const next = await response.json();
+  const changed = archiveClue?.identified !== next.identified;
+  archiveClue = next;
+  if (changed) renderArchiveData();
   renderArchive();
 }
 
@@ -360,12 +406,12 @@ archiveForm.addEventListener('submit', async event => {
   event.preventDefault();
   if (submitMarker.disabled) return;
   const selection = state.seat === 1
-    ? { record: archiveAnswer.value } : { coordinates: archiveAnswer.value };
+    ? { record: archiveAnswer.value } : { setting: archiveAnswer.value };
   busy = true;
   render();
   try {
     await pendingRefresh;
-    if (!state || !online || state.location) return;
+    if (!state || !online || state.setting) return;
     const response = await postForm(archivePath, selection);
     if (response.status === 401) {
       showMissingRoom();
@@ -385,7 +431,7 @@ archiveForm.addEventListener('submit', async event => {
     render();
     if (archive.open) {
       if (!online) archiveReconnect.focus();
-      else if (state?.location) closeArchive.focus();
+      else if (state?.setting) closeArchive.focus();
       else if (!archiveAnswer.hidden) archiveAnswer.focus();
     }
   }
