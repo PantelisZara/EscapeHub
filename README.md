@@ -4,10 +4,10 @@
 
 ## Docker
 
-Τρέξε την έκδοση 0.1.2 σε PowerShell (Docker Desktop με Linux containers), Linux ή macOS.
+Τρέξε την έκδοση 0.1.3 σε PowerShell (Docker Desktop με Linux containers), Linux ή macOS.
 
 ```sh
-docker run --rm -p 127.0.0.1:8080:8080 -v escapehub-accounts:/var/lib/escapehub ghcr.io/panteliszara/escapehub:v0.1.2
+docker run --rm -p 127.0.0.1:8080:8080 -v escapehub-accounts:/var/lib/escapehub ghcr.io/panteliszara/escapehub:v0.1.3
 ```
 
 Εναλλακτικά, από τον φάκελο του repo με το `compose.yaml`:
