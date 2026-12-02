@@ -179,8 +179,8 @@ class DemoServerTest {
             assertThat(post(player, "/api/radio", "signal=" + firstSignal + "&seat=1").statusCode()).isEqualTo(400);
 
             assertThat(post(player, "/api/radio", "signal=" + firstSignal).statusCode()).isEqualTo(200);
-            assertThat(get(player, ENGINE).body()).contains("\"message\":\"Τρεις σύντομες αναλαμπές\"");
-            assertThat(get(partner, ENGINE).body()).contains("\"message\":\"Τρεις σύντομες αναλαμπές\"");
+            assertThat(get(player, ENGINE).body()).contains("\"message\":\"" + firstSignal + "\"");
+            assertThat(get(partner, ENGINE).body()).contains("\"message\":\"" + firstSignal + "\"");
             assertProgress(get(player, ENGINE), 0, false);
             assertThat(enter(outsider, "Μάνος", "").statusCode()).isEqualTo(201);
             assertThat(get(outsider, ENGINE).body()).contains("\"message\":null");
@@ -209,7 +209,7 @@ class DemoServerTest {
             assertThat(get(player, archive).body()).contains("\"coordinates\":null", "\"identified\":true");
             assertThat(post(partner, archive, "coordinates=36.35779%2C25.35706").statusCode()).isEqualTo(409);
             assertThat(post(player, archive, "coordinates=36.35779%2C25.35706").statusCode()).isEqualTo(200);
-            assertThat(get(partner, ENGINE).body()).contains("\"location\":\"36.3577023, 25.3571183\"");
+            assertThat(get(partner, ENGINE).body()).contains("\"location\":\"36.35779, 25.35706\"");
             assertThat(get(otherRoom, ENGINE).body()).contains("\"location\":null");
             assertProgress(get(player, ENGINE), 0, false);
         }
@@ -217,7 +217,7 @@ class DemoServerTest {
 
     @Test
     void completingTheLanternRequiresARoomSession() throws Exception {
-        var response = post(player, LANTERN, "location=36.3577023%2C25.3571183&power=240&message=signal");
+        var response = post(player, LANTERN, "location=36.35779%2C25.35706&power=240&message=signal");
 
         assertThat(response.statusCode()).isEqualTo(401);
     }
@@ -258,17 +258,50 @@ class DemoServerTest {
         }
     }
 
+    @Test
+    void lanternRequiresDecodedRadioSignalInsteadOfStaticPhrase() throws Exception {
+        String code = roomCode(enter(player, "Alex", ""));
+        try (HttpClient partner = newPlayer()) {
+            enter(partner, "Dana", code);
+            for (String path : List.of("archive", "engine", "radio")) {
+                solvePath(player, partner, path);
+            }
+
+            var rejected = post(player, LANTERN, "location=36.35779%2C25.35706&power=240&message="
+                    + URLEncoder.encode("Τρεις σύντομες αναλαμπές", StandardCharsets.UTF_8));
+
+            assertThat(rejected.statusCode()).isEqualTo(422);
+            assertThat(rejected.body()).contains("\"lanternLit\":false", "\"completion\":null");
+        }
+    }
+
+    @Test
+    void lanternRequiresWikidataCoordinatesInsteadOfMapCoordinates() throws Exception {
+        String code = roomCode(enter(player, "Alex", ""));
+        try (HttpClient partner = newPlayer()) {
+            enter(partner, "Dana", code);
+            String signal = radioSignal(player);
+            for (String path : List.of("archive", "engine", "radio")) {
+                solvePath(player, partner, path);
+            }
+
+            var rejected = post(player, LANTERN, "location=36.3577023%2C25.3571183&power=240&message=" + signal);
+
+            assertThat(rejected.statusCode()).isEqualTo(422);
+            assertThat(rejected.body()).contains("\"lanternLit\":false", "\"completion\":null");
+        }
+    }
+
     @ParameterizedTest(name = "{0}, {1}, {2}")
     @CsvSource({"archive, engine, radio, 240V", "radio, archive, engine, 240+V"})
     void lanternRequiresAllThreeFindingsAndSharesCompletion(
             String firstPath, String secondPath, String thirdPath, String formattedPower) throws Exception {
-        String answer = "location=36.3577023%2C25.3571183&power=240&message="
-                + URLEncoder.encode("Τρεις σύντομες αναλαμπές", StandardCharsets.UTF_8);
-
         try (HttpClient first = newPlayer(); HttpClient partner = newPlayer()) {
             Instant beforeRoom = Instant.now();
             String code = roomCode(enter(first, "Alex", ""));
             assertThat(enter(partner, "Dana", code).statusCode()).isEqualTo(200);
+            String signal = radioSignal(first);
+            String answer = "location=36.35779%2C25.35706&power=240&message=" + signal;
             for (String path : List.of(firstPath, secondPath, thirdPath)) {
                 var early = post(first, LANTERN, answer);
                 assertThat(early.statusCode()).isEqualTo(409);
@@ -276,8 +309,8 @@ class DemoServerTest {
                 solvePath(first, partner, path);
             }
             var ready = get(partner, ENGINE).body();
-            assertThat(ready).contains("\"power\":240,\"message\":\"Τρεις σύντομες αναλαμπές\","
-                    + "\"location\":\"36.3577023, 25.3571183\"");
+            assertThat(ready).contains("\"power\":240,\"message\":\"" + signal + "\","
+                    + "\"location\":\"36.35779, 25.35706\"");
             assertThat(ready).contains("\"lanternReady\":true,\"lanternLit\":false");
             assertThat(ready).contains("\"completion\":null");
             assertThat(post(first, LANTERN, "power=240").statusCode()).isEqualTo(400);
@@ -406,9 +439,9 @@ class DemoServerTest {
 
             var shared = get(player, ENGINE);
             assertProgress(shared, 4, true);
-            assertThat(shared.body()).contains("\"location\":\"36.3577023, 25.3571183\",\"lanternReady\":true");
+            assertThat(shared.body()).contains("\"location\":\"36.35779, 25.35706\",\"lanternReady\":true");
             assertThat(get(other, ENGINE).body())
-                    .contains("\"location\":\"36.3577023, 25.3571183\",\"lanternReady\":true");
+                    .contains("\"location\":\"36.35779, 25.35706\",\"lanternReady\":true");
         }
     }
 

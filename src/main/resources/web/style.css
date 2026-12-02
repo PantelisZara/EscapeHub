@@ -140,7 +140,6 @@ h2 { font-size:36px; }
 .running-light.on { color:var(--brass); }
 .mechanisms { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin:28px 0; }
 .mechanism { display:flex; align-items:center; flex-direction:column; background:transparent; border:0; border-radius:3px; padding:8px 2px 12px; font-size:17px; }
-.mechanism small { color:#b5c5c4; font-size:14px; margin-top:6px; }
 .mechanism:not(:disabled):hover { background:#ffffff08; }
 .mechanism:disabled { opacity:.5; }
 .mechanism.engaged { opacity:1; color:var(--brass); }

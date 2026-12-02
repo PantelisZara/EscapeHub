@@ -68,7 +68,7 @@ public final class DemoServer implements AutoCloseable {
     private DemoServer(String bindAddress, int port, ArchiveCoordinates coordinates, Path accountFile) throws IOException {
         accounts = new AccountRegistry(accountFile);
         archiveClue = coordinates.archive();
-        lighthouseLocation = coordinates.map();
+        lighthouseLocation = coordinates.archive();
         server = HttpServer.create(new InetSocketAddress(bindAddress, port), 0);
         server.setExecutor(executor);
         server.createContext("/", this::handle);

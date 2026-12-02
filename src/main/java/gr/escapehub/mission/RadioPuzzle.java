@@ -2,7 +2,6 @@ package gr.escapehub.mission;
 
 public final class RadioPuzzle {
     private static final String PATH = "radio";
-    private static final String MESSAGE = "Τρεις σύντομες αναλαμπές";
     private final MissionProgress mission;
     private final String signal;
 
@@ -24,6 +23,6 @@ public final class RadioPuzzle {
     }
 
     public String message() {
-        return mission.solvedPaths().contains(PATH) ? MESSAGE : null;
+        return mission.solvedPaths().contains(PATH) ? signal : null;
     }
 }
