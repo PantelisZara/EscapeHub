@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="el">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#172a38">
+  <title>Σύνδεση — EscapeHub</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="login-page">
+    <section class="login-card" aria-labelledby="login-title">
+      <a class="brand catalog-back" href="/">← EscapeHub</a>
+      <h1 id="login-title">Σύνδεση</h1>
+      <p class="login-intro">{{intro}}</p>
+      <form class="login-form" method="post" action="/login">
+        <input type="hidden" name="next" value="{{destination}}">
+        <label for="login-username">Όνομα χρήστη</label>
+        <input id="login-username" name="username" autocomplete="username" autocapitalize="none"
+               spellcheck="false" maxlength="24" required>
+        <label for="login-password">Κωδικός πρόσβασης</label>
+        <input id="login-password" name="password" type="password" autocomplete="current-password"
+               maxlength="256" required>
+        <p id="login-feedback" role="alert">{{feedback}}</p>
+        <button class="return-button" type="submit">Σύνδεση</button>
+      </form>
+      <a class="text-button" href="{{register-url}}">Δημιούργησε λογαριασμό</a>
+    </section>
+  </main>
+</body>
+</html>

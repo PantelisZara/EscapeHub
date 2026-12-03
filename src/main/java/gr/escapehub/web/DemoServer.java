@@ -2,17 +2,20 @@ package gr.escapehub.web;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import gr.escapehub.account.Account;
 import gr.escapehub.account.AccountRegistry;
 import gr.escapehub.mission.ArchivePuzzle;
 import gr.escapehub.mission.MissionProgress;
 import gr.escapehub.mission.RadioPuzzle;
 import gr.escapehub.mission.SequentialPuzzle;
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -21,6 +24,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -31,6 +35,10 @@ import java.util.stream.Collectors;
 public final class DemoServer implements AutoCloseable {
     private static final int MAX_ROOMS = 64;
     private static final int MAX_PLAYERS = 2;
+    private static final Duration LOGIN_LIFETIME = Duration.ofHours(8);
+    private static final int LOGIN_ATTEMPTS_PER_MINUTE = 30;
+    private static final String LOGIN_COOKIE = "escapehub-account";
+    private static final String LOGIN_FOR_MISSION = "/login?next=play";
     private static final int MAX_FORM_BYTES = 512;
     // A 128-character password may use 12 encoded bytes per code point, plus the username and field names.
     private static final int MAX_ACCOUNT_FORM_BYTES = 2_048;
@@ -52,20 +60,22 @@ public final class DemoServer implements AutoCloseable {
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final SecureRandom random = new SecureRandom();
     private final Map<String, Room> rooms = new HashMap<>();
-    private final Map<String, Session> sessions = new HashMap<>();
+    private final Map<String, RoomSeat> seatsByUsername = new HashMap<>();
+    private final Map<String, LoginSession> loginSessions = new HashMap<>();
+    private final Map<InetAddress, LoginWindow> loginWindows = new HashMap<>();
     private final AccountRegistry accounts;
 
     public DemoServer(int port) throws IOException {
-        this(port, accountFile());
+        this("127.0.0.1", port, ArchiveWeather.snapshot(), databaseFile(), legacyAccountFile());
     }
 
-    DemoServer(int port, Path accountFile) throws IOException {
-        this("127.0.0.1", port, ArchiveWeather.snapshot(), accountFile);
+    DemoServer(int port, Path databaseFile) throws IOException {
+        this("127.0.0.1", port, ArchiveWeather.snapshot(), databaseFile, databaseFile.resolveSibling("accounts.tsv"));
     }
 
-    private DemoServer(String bindAddress, int port, ArchiveWeather weather, Path accountFile)
+    private DemoServer(String bindAddress, int port, ArchiveWeather weather, Path databaseFile, Path legacyFile)
             throws IOException {
-        accounts = new AccountRegistry(accountFile);
+        accounts = new AccountRegistry(databaseFile, legacyFile);
         this.weather = weather;
         server = HttpServer.create(new InetSocketAddress(bindAddress, port), 0);
         server.setExecutor(executor);
@@ -80,8 +90,18 @@ public final class DemoServer implements AutoCloseable {
         return "http://127.0.0.1:" + server.getAddress().getPort();
     }
 
-    private static Path accountFile() {
-        return Path.of(System.getenv().getOrDefault("ESCAPEHUB_ACCOUNTS_FILE", ".data/accounts.tsv"));
+    private static Path databaseFile() {
+        String configured = System.getenv("ESCAPEHUB_DB_FILE");
+        String legacy = System.getenv("ESCAPEHUB_ACCOUNTS_FILE");
+        if (configured != null) {
+            return Path.of(configured);
+        }
+        return legacy == null ? Path.of(".data", "escapehub.db") : Path.of(legacy).resolveSibling("escapehub.db");
+    }
+
+    private static Path legacyAccountFile() {
+        String configured = System.getenv("ESCAPEHUB_ACCOUNTS_FILE");
+        return configured == null ? databaseFile().resolveSibling("accounts.tsv") : Path.of(configured);
     }
 
     public static void main(String[] args) throws IOException {
@@ -89,7 +109,7 @@ public final class DemoServer implements AutoCloseable {
         boolean liveArchive = Boolean.parseBoolean(System.getenv("ESCAPEHUB_LIVE_ARCHIVE"));
         ArchiveWeather weather = ArchiveWeather.load(liveArchive);
         DemoServer demo = new DemoServer(bindAddress, args.length == 0 ? 8080 : Integer.parseInt(args[0]),
-                weather, accountFile());
+                weather, databaseFile(), legacyAccountFile());
         Runtime.getRuntime().addShutdownHook(new Thread(demo::close));
         demo.start();
         System.out.println("EscapeHub: " + demo.url());
@@ -101,10 +121,14 @@ public final class DemoServer implements AutoCloseable {
             exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
             String path = exchange.getRequestURI().getPath();
             exchange.getResponseHeaders().set("Content-Security-Policy",
-                    "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; frame-src "
+                    "default-src 'self'; form-action 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; frame-src "
                             + (path.equals("/play") ? "https://www.wikidata.org" : "'none'"));
             String method = exchange.getRequestMethod();
-            if (path.equals("/api/room")) {
+            if (path.equals("/login")) {
+                login(exchange, method);
+            } else if (path.equals("/logout")) {
+                logout(exchange, method);
+            } else if (path.equals("/api/room")) {
                 enterRoom(exchange, method);
             } else if (path.equals("/api/accounts")) {
                 registerAccount(exchange, method);
@@ -119,6 +143,19 @@ public final class DemoServer implements AutoCloseable {
             } else if (ASSETS.containsKey(path)) {
                 if (!method.equals("GET")) {
                     methodNotAllowed(exchange, "GET");
+                    return;
+                }
+                if (path.equals("/play") && signedInUsername(exchange) == null) {
+                    redirect(exchange, LOGIN_FOR_MISSION);
+                    return;
+                }
+                if (path.equals("/")) {
+                    catalog(exchange, signedInUsername(exchange));
+                    return;
+                }
+                if (path.equals("/register")) {
+                    renderPage(exchange, "register.html", 200, Map.of(
+                            "{{login-url}}", returnsToMission(exchange) ? LOGIN_FOR_MISSION : "/login"));
                     return;
                 }
                 String type = switch (path) {
@@ -172,7 +209,69 @@ public final class DemoServer implements AutoCloseable {
         respond(exchange, 201, "application/json", "{\"username\":" + Room.quote(result.account().username()) + "}");
     }
 
-    private void enterRoom(HttpExchange exchange, String method) throws IOException {
+    private void catalog(HttpExchange exchange, String username) throws IOException {
+        // Registered usernames contain only ASCII letters, digits, hyphens and underscores.
+        String navigation = username == null
+                ? """
+                  <a class="text-button" href="/login">Σύνδεση</a>
+                  <a class="text-button" href="/register">Δημιούργησε λογαριασμό</a>
+                  """
+                : """
+                  <span>%s</span>
+                  <form action="/logout" method="post">
+                    <button class="text-button" name="confirm" value="yes">Αποσύνδεση</button>
+                  </form>
+                  """.formatted(username);
+        renderPage(exchange, "catalog.html", 200, Map.of("{{account-nav}}", navigation));
+    }
+
+    private void login(HttpExchange exchange, String method) throws IOException {
+        if (method.equals("GET")) {
+            boolean mission = returnsToMission(exchange);
+            if (signedInUsername(exchange) != null) {
+                redirect(exchange, mission ? "/play" : "/");
+            } else {
+                loginPage(exchange, 200, mission, "");
+            }
+            return;
+        }
+        if (!method.equals("POST")) {
+            methodNotAllowed(exchange, "GET, POST");
+            return;
+        }
+
+        Map<String, String> form = readForm(exchange, MAX_ACCOUNT_FORM_BYTES);
+        if (form == null) {
+            return;
+        }
+        boolean mission = "play".equals(form.get("next"));
+        if (!form.keySet().equals(Set.of("username", "password", "next"))) {
+            loginPage(exchange, 400, mission, "Συμπλήρωσε το όνομα χρήστη και τον κωδικό πρόσβασης.");
+            return;
+        }
+        if (!allowLoginAttempt(exchange.getRemoteAddress().getAddress())) {
+            exchange.getResponseHeaders().set("Retry-After", "60");
+            loginPage(exchange, 429, mission, "Περίμενε ένα λεπτό και δοκίμασε ξανά.");
+            return;
+        }
+
+        Optional<Account> account;
+        try {
+            account = accounts.authenticate(form.get("username"), form.get("password"));
+        } catch (IOException storageFailure) {
+            loginPage(exchange, 503, mission, "Η σύνδεση δεν είναι διαθέσιμη αυτή τη στιγμή. Δοκίμασε ξανά.");
+            return;
+        }
+        if (account.isEmpty()) {
+            loginPage(exchange, 401, mission, "Το όνομα χρήστη ή ο κωδικός πρόσβασης είναι λανθασμένα.");
+            return;
+        }
+        String id = startLoginSession(cookieId(exchange), account.orElseThrow().username());
+        setLoginCookie(exchange, id, LOGIN_LIFETIME.toSeconds());
+        redirect(exchange, mission ? "/play" : "/");
+    }
+
+    private void logout(HttpExchange exchange, String method) throws IOException {
         if (!method.equals("POST")) {
             methodNotAllowed(exchange, "POST");
             return;
@@ -181,40 +280,130 @@ public final class DemoServer implements AutoCloseable {
         if (form == null) {
             return;
         }
-        String name = form.getOrDefault("name", "").strip();
+        if (!form.equals(Map.of("confirm", "yes"))) {
+            respond(exchange, 400, "text/plain", "Invalid logout request");
+            return;
+        }
+        synchronized (this) {
+            loginSessions.remove(cookieId(exchange));
+        }
+        setLoginCookie(exchange, "", 0);
+        redirect(exchange, "/");
+    }
+
+    private synchronized boolean allowLoginAttempt(InetAddress peer) {
+        Instant now = Instant.now();
+        loginWindows.values().removeIf(window -> !window.expiresAt().isAfter(now));
+        LoginWindow window = loginWindows.getOrDefault(peer, new LoginWindow(now.plusSeconds(60), 0));
+        if (window.attempts() >= LOGIN_ATTEMPTS_PER_MINUTE) {
+            return false;
+        }
+        loginWindows.put(peer, new LoginWindow(window.expiresAt(), window.attempts() + 1));
+        return true;
+    }
+
+    private synchronized String startLoginSession(String oldId, String username) {
+        Instant now = Instant.now();
+        loginSessions.remove(oldId);
+        loginSessions.values().removeIf(session -> username.equals(session.username())
+                || !session.expiresAt().isAfter(now));
+        String id = UUID.randomUUID().toString();
+        loginSessions.put(id, new LoginSession(username, now.plus(LOGIN_LIFETIME)));
+        return id;
+    }
+
+    private synchronized String signedInUsername(HttpExchange exchange) {
+        String id = cookieId(exchange);
+        LoginSession session = loginSessions.get(id);
+        if (session == null) {
+            return null;
+        }
+        if (!session.expiresAt().isAfter(Instant.now())) {
+            loginSessions.remove(id);
+            return null;
+        }
+        return session.username();
+    }
+
+    private static void setLoginCookie(HttpExchange exchange, String id, long maxAge) {
+        exchange.getResponseHeaders().set("Set-Cookie",
+                LOGIN_COOKIE + "=" + id + "; Path=/; HttpOnly; SameSite=Strict; Max-Age=" + maxAge);
+    }
+
+    private static void redirect(HttpExchange exchange, String location) throws IOException {
+        exchange.getResponseHeaders().set("Location", location);
+        exchange.sendResponseHeaders(303, -1);
+    }
+
+    private static boolean returnsToMission(HttpExchange exchange) {
+        return "next=play".equals(exchange.getRequestURI().getRawQuery());
+    }
+
+    private static void loginPage(HttpExchange exchange, int status, boolean mission, String feedback)
+            throws IOException {
+        renderPage(exchange, "login.html", status, Map.of(
+                "{{destination}}", mission ? "play" : "",
+                "{{feedback}}", feedback,
+                "{{register-url}}", mission ? "/register?next=play" : "/register",
+                "{{intro}}", mission ? "Συνδέσου για να ανοίξεις την αποστολή." : ""));
+    }
+
+    private static void renderPage(HttpExchange exchange, String name, int status, Map<String, String> replacements)
+            throws IOException {
+        try (var resource = DemoServer.class.getResourceAsStream("/web/" + name)) {
+            if (resource == null) {
+                respond(exchange, 404, "text/plain", "Not found");
+                return;
+            }
+            String html = new String(resource.readAllBytes(), StandardCharsets.UTF_8);
+            for (var replacement : replacements.entrySet()) {
+                html = html.replace(replacement.getKey(), replacement.getValue());
+            }
+            respond(exchange, status, "text/html", html);
+        }
+    }
+
+    private void enterRoom(HttpExchange exchange, String method) throws IOException {
+        if (!method.equals("POST")) {
+            methodNotAllowed(exchange, "POST");
+            return;
+        }
+        String username = signedInUsername(exchange);
+        if (username == null) {
+            respond(exchange, 401, "text/plain", "Sign in before playing");
+            return;
+        }
+        Map<String, String> form = readForm(exchange);
+        if (form == null) {
+            return;
+        }
         String code = form.getOrDefault("code", "").strip().toUpperCase(Locale.ROOT);
-        if (!Set.of("name", "code").containsAll(form.keySet()) || name.isBlank() || name.length() > 24
-                || name.codePoints().anyMatch(Character::isISOControl) || !code.matches("(?:[0-9A-F]{8})?")) {
-            respond(exchange, 400, "text/plain", "Invalid guest name or room code");
+        if (!form.keySet().equals(Set.of("code")) || !code.matches("(?:[0-9A-F]{8})?")) {
+            respond(exchange, 400, "text/plain", "Invalid room code");
             return;
         }
 
-        Entry entry = register(cookieId(exchange), name, code);
+        Entry entry = joinRoom(username, code);
         if (entry.room() == null) {
             respond(exchange, entry.status(), "text/plain", entry.message());
             return;
         }
-        if (entry.sessionId() != null) {
-            exchange.getResponseHeaders().set("Set-Cookie",
-                    "escapehub=" + entry.sessionId() + "; Path=/; HttpOnly; SameSite=Strict");
-        }
         respond(exchange, entry.status(), "application/json", entry.room().snapshot(entry.seat()));
     }
 
-    private synchronized Entry register(String sessionId, String name, String code) {
-        Session session = sessions.get(sessionId);
-        if (session != null) {
-            Room existing = session.room();
-            if (!code.isEmpty() && !existing.code.equals(code)) {
-                return new Entry(409, null, null, "Already in a room", -1);
+    private synchronized Entry joinRoom(String username, String code) {
+        RoomSeat existing = seatsByUsername.get(username);
+        if (existing != null) {
+            if (!code.isEmpty() && !existing.room().code.equals(code)) {
+                return new Entry(409, null, "Already in a room", -1);
             }
-            return new Entry(200, existing, null, null, session.seat());
+            return new Entry(200, existing.room(), null, existing.seat());
         }
 
         Room room;
         if (code.isEmpty()) {
             if (rooms.size() >= MAX_ROOMS) {
-                return new Entry(503, null, null, "Demo full; restart the server", -1);
+                return new Entry(503, null, "Demo full; restart the server", -1);
             }
             String newCode = HexFormat.of().withUpperCase().toHexDigits(random.nextInt());
             while (rooms.containsKey(newCode)) {
@@ -225,24 +414,23 @@ public final class DemoServer implements AutoCloseable {
         } else {
             room = rooms.get(code);
             if (room == null) {
-                return new Entry(404, null, null, "Room not found", -1);
+                return new Entry(404, null, "Room not found", -1);
             }
         }
-        int seat = room.addPlayer(name);
+        int seat = room.addPlayer(username);
         if (seat < 0) {
-            return new Entry(409, null, null, "Room full", -1);
+            return new Entry(409, null, "Room full", -1);
         }
-        String id = UUID.randomUUID().toString();
-        sessions.put(id, new Session(room, seat));
-        return new Entry(code.isEmpty() ? 201 : 200, room, id, null, seat);
+        seatsByUsername.put(username, new RoomSeat(room, seat));
+        return new Entry(code.isEmpty() ? 201 : 200, room, null, seat);
     }
 
     private String newSignal() {
         return random.ints(0, 10).distinct().limit(3).mapToObj(Integer::toString).collect(Collectors.joining());
     }
 
-    private synchronized Session session(HttpExchange exchange) {
-        return sessions.get(cookieId(exchange));
+    private synchronized RoomSeat roomSeat(HttpExchange exchange) {
+        return seatsByUsername.get(signedInUsername(exchange));
     }
 
     private void engineRoom(HttpExchange exchange, String method) throws IOException {
@@ -250,14 +438,14 @@ public final class DemoServer implements AutoCloseable {
             methodNotAllowed(exchange, "GET, POST");
             return;
         }
-        Session guest = session(exchange);
-        if (guest == null) {
+        RoomSeat player = roomSeat(exchange);
+        if (player == null) {
             respond(exchange, 401, "text/plain", "Join a room before playing");
             return;
         }
-        Room room = guest.room();
+        Room room = player.room();
         if (method.equals("GET")) {
-            respond(exchange, 200, "application/json", room.snapshot(guest.seat()));
+            respond(exchange, 200, "application/json", room.snapshot(player.seat()));
             return;
         }
         Map<String, String> form = readForm(exchange);
@@ -270,7 +458,7 @@ public final class DemoServer implements AutoCloseable {
             respond(exchange, 400, "text/plain", "Invalid mechanism or revision");
             return;
         }
-        ActionResult result = room.act(guest.seat(), action, Long.parseLong(revision));
+        ActionResult result = room.act(player.seat(), action, Long.parseLong(revision));
         respond(exchange, result.status(), "application/json", result.body());
     }
 
@@ -279,13 +467,13 @@ public final class DemoServer implements AutoCloseable {
             methodNotAllowed(exchange, "GET, POST");
             return;
         }
-        Session guest = session(exchange);
-        if (guest == null) {
+        RoomSeat player = roomSeat(exchange);
+        if (player == null) {
             respond(exchange, 401, "text/plain", "Join a room before playing");
             return;
         }
         if (method.equals("GET")) {
-            respond(exchange, 200, "application/json", guest.room().radioSnapshot(guest.seat()));
+            respond(exchange, 200, "application/json", player.room().radioSnapshot(player.seat()));
             return;
         }
         Map<String, String> form = readForm(exchange);
@@ -297,7 +485,7 @@ public final class DemoServer implements AutoCloseable {
             respond(exchange, 400, "text/plain", "Invalid radio signal");
             return;
         }
-        ActionResult result = guest.room().confirmSignal(guest.seat(), signal);
+        ActionResult result = player.room().confirmSignal(player.seat(), signal);
         respond(exchange, result.status(), "application/json", result.body());
     }
 
@@ -306,14 +494,14 @@ public final class DemoServer implements AutoCloseable {
             methodNotAllowed(exchange, "GET, POST");
             return;
         }
-        Session guest = session(exchange);
-        if (guest == null) {
+        RoomSeat player = roomSeat(exchange);
+        if (player == null) {
             respond(exchange, 401, "text/plain", "Join a room before playing");
             return;
         }
-        Room room = guest.room();
+        Room room = player.room();
         if (method.equals("GET")) {
-            respond(exchange, 200, "application/json", room.archiveSnapshot(guest.seat()));
+            respond(exchange, 200, "application/json", room.archiveSnapshot(player.seat()));
             return;
         }
         Map<String, String> form = readForm(exchange);
@@ -326,7 +514,7 @@ public final class DemoServer implements AutoCloseable {
             respond(exchange, 400, "text/plain", "Invalid archive entry");
             return;
         }
-        ActionResult result = room.confirmArchive(guest.seat(), record, setting);
+        ActionResult result = room.confirmArchive(player.seat(), record, setting);
         respond(exchange, result.status(), "application/json", result.body());
     }
 
@@ -335,8 +523,8 @@ public final class DemoServer implements AutoCloseable {
             methodNotAllowed(exchange, "POST");
             return;
         }
-        Session guest = session(exchange);
-        if (guest == null) {
+        RoomSeat player = roomSeat(exchange);
+        if (player == null) {
             respond(exchange, 401, "text/plain", "Join a room before playing");
             return;
         }
@@ -349,7 +537,7 @@ public final class DemoServer implements AutoCloseable {
             respond(exchange, 400, "text/plain", "Three findings required");
             return;
         }
-        ActionResult result = guest.room().lightLantern(guest.seat(), form);
+        ActionResult result = player.room().lightLantern(player.seat(), form);
         respond(exchange, result.status(), "application/json", result.body());
     }
 
@@ -394,9 +582,10 @@ public final class DemoServer implements AutoCloseable {
 
     private static String cookieId(HttpExchange exchange) {
         String cookie = exchange.getRequestHeaders().getFirst("Cookie");
-        return cookie == null ? "" : Arrays.stream(cookie.split(";"))
-                .map(String::trim).filter(value -> value.startsWith("escapehub="))
-                .map(value -> value.substring("escapehub=".length())).findFirst().orElse("");
+        String id = cookie == null ? "" : Arrays.stream(cookie.split(";"))
+                .map(String::trim).filter(value -> value.startsWith(LOGIN_COOKIE + "="))
+                .map(value -> value.substring(LOGIN_COOKIE.length() + 1)).findFirst().orElse("");
+        return id.length() >= 2 && id.startsWith("\"") && id.endsWith("\"") ? id.substring(1, id.length() - 1) : id;
     }
 
     private static void methodNotAllowed(HttpExchange exchange, String allowed) throws IOException {
@@ -420,9 +609,13 @@ public final class DemoServer implements AutoCloseable {
         executor.close();
     }
 
-    private record Entry(int status, Room room, String sessionId, String message, int seat) { }
+    private record Entry(int status, Room room, String message, int seat) { }
 
-    private record Session(Room room, int seat) { }
+    private record RoomSeat(Room room, int seat) { }
+
+    private record LoginSession(String username, Instant expiresAt) { }
+
+    private record LoginWindow(Instant expiresAt, int attempts) { }
 
     private record ActionResult(int status, String body) { }
 

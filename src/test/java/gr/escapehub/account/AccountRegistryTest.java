@@ -1,8 +1,10 @@
 package gr.escapehub.account;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -26,7 +28,7 @@ class AccountRegistryTest {
 
     @BeforeEach
     void openRegistry() throws IOException {
-        file = temporaryDirectory.resolve("accounts.tsv");
+        file = temporaryDirectory.resolve("escapehub.db");
         registry = new AccountRegistry(file);
     }
 
@@ -109,49 +111,82 @@ class AccountRegistryTest {
         String password = "Κωδικός!123";
         Account account = registry.register("Keeper_1", password).account();
 
-        String contents = Files.readString(file);
-        assertThat(contents).contains(account.passwordHash()).doesNotContain(password);
+        assertThat(Files.readAllBytes(file)).startsWith("SQLite format 3".getBytes(StandardCharsets.US_ASCII));
 
         AccountRegistry reopened = new AccountRegistry(file);
         assertThat(reopened.findByUsername("KEEPER_1")).contains(account);
-        assertThat(PasswordHasher.verify(password, account.passwordHash())).isTrue();
+        assertThat(reopened.authenticate("KEEPER_1", password)).contains(account);
+        assertThat(reopened.authenticate("KEEPER_1", "WrongPass123")).isEmpty();
         assertThat(reopened.register("keeper_1", "OtherPass123").error()).isEqualTo(AccountRegistry.RegistrationError.DUPLICATE_USERNAME);
     }
 
     @Test
-    void keepsRegistryUnchangedAfterFailedWrite() throws IOException {
+    void keepsAccountsAfterStorageBecomesUnavailableAndRecovers() throws IOException {
+        Account existing = registry.register("Keeper", "Password123").account();
+        Path displaced = Files.move(file, temporaryDirectory.resolve("displaced.db"));
         Files.createDirectory(file);
 
-        assertThatThrownBy(() -> registry.register("Keeper", "Password123")).isInstanceOf(IOException.class);
-        assertThat(registry.count()).isEqualTo(0);
-        try (var entries = Files.list(temporaryDirectory)) {
-            assertThat(entries.toList()).isEqualTo(List.of(file));
-        }
+        assertThatThrownBy(() -> registry.register("Second", "Password123")).isInstanceOf(IOException.class);
 
         Files.delete(file);
-        assertThat(registry.register("Keeper", "Password123").created()).isTrue();
-        assertThat(new AccountRegistry(file).count()).isEqualTo(1);
+        Files.move(displaced, file);
+        assertThat(registry.findByUsername("Keeper")).contains(existing);
+        assertThat(registry.findByUsername("Second")).isEmpty();
+        assertThat(registry.register("Second", "Password123").created()).isTrue();
     }
 
     @Test
-    void refusesMalformedAccountFile() throws IOException {
-        Files.writeString(file, "Keeper\tinvalid\t2026-11-25T21:00:00Z");
-        assertThatThrownBy(() -> new AccountRegistry(file)).isInstanceOf(IOException.class);
+    void importsLegacyAccountsOnceWithTheirOriginalPasswordsAndDates() throws IOException {
+        Path legacy = temporaryDirectory.resolve("accounts.tsv");
+        Path database = temporaryDirectory.resolve("migrated.db");
+        Instant createdAt = Instant.parse("2026-11-25T21:00:00Z");
+        Account existing = new Account("Keeper", PasswordHasher.hash("LegacyPassword123"), createdAt);
+        String legacyContents = existing.username() + "\t" + existing.passwordHash() + "\t" + createdAt + "\n";
+        Files.writeString(legacy, legacyContents);
+
+        AccountRegistry imported = new AccountRegistry(database);
+
+        assertThat(imported.authenticate("keeper", "LegacyPassword123")).contains(existing);
+        assertThat(Files.readString(legacy)).isEqualTo(legacyContents);
+        assertThat(imported.register("Second", "Password123").created()).isTrue();
+        AccountRegistry reopened = new AccountRegistry(database);
+        assertThat(reopened.count()).isEqualTo(2);
+        assertThat(reopened.findByUsername("Keeper")).contains(existing);
+    }
+
+    @Test
+    void rollsBackAnIncompleteImportAndCanRetry() throws IOException {
+        Path legacy = temporaryDirectory.resolve("accounts.tsv");
+        Path database = temporaryDirectory.resolve("migrated.db");
+        String valid = "Keeper\t" + PasswordHasher.hash("LegacyPassword123") + "\t2026-11-25T21:00:00Z\n";
+        String malformed = valid + "Second\tinvalid\t2026-11-25T21:00:00Z\n";
+        Files.writeString(legacy, malformed);
+
+        assertThatThrownBy(() -> new AccountRegistry(database)).isInstanceOf(IOException.class)
+                .hasMessage("Invalid legacy account file");
+
+        assertThat(Files.readString(legacy)).isEqualTo(malformed);
+        Files.writeString(legacy, valid);
+        AccountRegistry recovered = new AccountRegistry(database);
+        assertThat(recovered.count()).isEqualTo(1);
+        assertThat(recovered.authenticate("Keeper", "LegacyPassword123")).isPresent();
     }
 
     @Test
     void allowsOnlyOneRegistrationUnderConcurrentRequestsForSameUsername() throws Exception {
         int threads = 4;
+        AccountRegistry otherRegistry = new AccountRegistry(file);
         CountDownLatch ready = new CountDownLatch(threads);
         CountDownLatch start = new CountDownLatch(1);
         try (var pool = Executors.newFixedThreadPool(threads)) {
             List<Future<AccountRegistry.RegistrationResult>> futures = new ArrayList<>();
             for (int i = 0; i < threads; i++) {
                 String candidate = i % 2 == 0 ? "Keeper" : "keeper";
+                AccountRegistry writer = i % 2 == 0 ? registry : otherRegistry;
                 futures.add(pool.submit(() -> {
                     ready.countDown();
                     start.await(5, TimeUnit.SECONDS);
-                    return registry.register(candidate, "Password123");
+                    return writer.register(candidate, "Password123");
                 }));
             }
             assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
