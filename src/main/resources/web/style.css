@@ -97,7 +97,7 @@ h1 { font-size:38px; }
 .registration { position:relative; inset:auto; translate:none; width:min(100%,460px); }
 .registration h1 { margin-bottom:20px; font-size:clamp(26px, 7vw, 38px); }
 .registration label:not(:first-child) { margin-top:6px; }
-.registration .text-button, .registration-link { display:inline-block; margin-top:12px; }
+.registration .text-button { display:inline-block; margin-top:12px; }
 #registration-feedback { min-height:1.35em; color:#f1c08c; font-size:16px; }
 .journal { display:grid; grid-template-columns:1.3fr repeat(3,1fr); align-items:center; margin:0 48px; padding:25px 0; gap:28px; border-top:1px solid #63788377; }
 .journal-title { font-family:var(--display); font-size:18px; }
@@ -164,8 +164,9 @@ h2 { font-size:36px; }
 .return-button:hover { background:#e8cb8c; }
 .catalog { width:min(1060px, calc(100% - 40px)); margin:auto; padding:clamp(32px, 7vh, 80px) 0; }
 .catalog h1 { margin-bottom:24px; }
-.catalog-registration { margin-top:18px; }
-.catalog-registration a { text-decoration:none; }
+.account-nav { display:flex; flex-wrap:wrap; align-items:center; gap:0.5rem 1rem; margin-bottom:1rem; }
+.account-nav form { margin:0; }
+.account-nav .text-button { min-height:2.75rem; display:inline-flex; align-items:center; }
 .mission-card { display:grid; grid-template-columns:1fr 1fr; border:1px solid var(--line); background:var(--sky); border-radius:4px; overflow:hidden; }
 .mission-card img { width:100%; height:100%; min-height:240px; object-fit:cover; }
 .mission-card-content { align-self:center; padding:clamp(20px, 4vw, 48px); }
@@ -217,3 +218,52 @@ h2 { font-size:36px; }
 .archive-compass dd { margin:0; font-weight:bold; }
 
 #archive-report a { color:var(--brass); }
+
+.login-page {
+  display:grid;
+  min-height:100svh;
+  place-items:center;
+  padding:clamp(1rem, 5vw, 4rem);
+  background:
+    radial-gradient(ellipse at 18% 8%, #294b54 0%, transparent 58%),
+    radial-gradient(ellipse at 94% 85%, #684f352e 0%, transparent 47%),
+    repeating-radial-gradient(circle at 87% 28%, transparent 0 3.5rem, #a4b5bd1a 3.5rem calc(3.5rem + 1px)),
+    #101f29;
+}
+.login-card {
+  width:min(100%, 28rem);
+  padding:clamp(1.25rem, 5vw, 2.5rem);
+  border:1px solid #aeb9b457;
+  border-radius:1.25rem;
+  background:#172a38ed;
+  box-shadow:0 1.5rem 4rem #09141c80;
+  backdrop-filter:blur(16px);
+}
+.login-card .brand { display:inline-flex; min-height:2.75rem; align-items:center; }
+.login-card h1 { font-size:clamp(2rem, 5vw, 3rem); margin:0.25rem 0 1rem; }
+.login-intro { margin-bottom:1rem; }
+.login-intro:empty, #login-feedback:empty { display:none; }
+.login-form { display:grid; gap:0.5rem; }
+.login-form label { margin-top:0.25rem; }
+.login-form input:not([type="hidden"]) {
+  width:100%;
+  min-height:2.875rem;
+  padding:0.65rem 0.8rem;
+  border:1px solid #84949b;
+  border-radius:0.55rem;
+  background:#10232e;
+  color:#f0efe2;
+  font:inherit;
+  font-size:1rem;
+}
+.login-form .return-button { min-height:2.875rem; margin-top:0.75rem; border-radius:0.55rem; }
+.login-card > .text-button {
+  display:inline-flex; align-items:center; min-height:2.75rem; margin-top:0.75rem;
+  border-bottom:0; text-decoration:none;
+}
+.login-card > .text-button:hover { color:#f5d399; }
+.login-card :is(a, button, input):focus-visible { outline:2px solid var(--brass); outline-offset:3px; }
+#login-feedback { color:#ffd2c3; }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .login-card { background:#172a38; backdrop-filter:none; border-color:#aeb9b4; }
+}

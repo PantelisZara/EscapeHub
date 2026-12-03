@@ -1,24 +1,22 @@
 package gr.escapehub.account;
 
 import java.io.IOException;
-import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.StandardOpenOption;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
+import org.sqlite.SQLiteConfig;
 
 /**
- * Μητρώο λογαριασμών με ένα αρχείο ανά διακομιστή.
+ * Μητρώο λογαριασμών στην τοπική βάση SQLite.
  */
 public final class AccountRegistry {
     public static final int MIN_USERNAME_LENGTH = 3;
@@ -28,12 +26,26 @@ public final class AccountRegistry {
 
     private static final Pattern USERNAME = Pattern.compile("[A-Za-z0-9_-]{"
             + MIN_USERNAME_LENGTH + "," + MAX_USERNAME_LENGTH + "}");
-    private final Path file;
-    private final Map<String, Account> accounts = new LinkedHashMap<>();
+    private static final String UNKNOWN_ACCOUNT_HASH = PasswordHasher.hash("unused account password");
+    private static final String INSERT_ACCOUNT =
+            "INSERT INTO accounts (username, password_hash, created_at) VALUES (?, ?, ?)";
+    private static final int SCHEMA_VERSION = 1;
+    private static final int BUSY_TIMEOUT_MS = 5_000;
 
-    public AccountRegistry(Path file) throws IOException {
-        this.file = file.toAbsolutePath().normalize();
-        load();
+    private final String databaseUrl;
+
+    public AccountRegistry(Path database) throws IOException {
+        this(database, database.resolveSibling("accounts.tsv"));
+    }
+
+    public AccountRegistry(Path database, Path legacyFile) throws IOException {
+        Path databasePath = database.toAbsolutePath().normalize();
+        if (databasePath.equals(legacyFile.toAbsolutePath().normalize())) {
+            throw new IOException("The SQLite database and legacy account file must use different paths");
+        }
+        Files.createDirectories(databasePath.getParent());
+        databaseUrl = "jdbc:sqlite:" + databasePath.toUri().toASCIIString();
+        initialize(legacyFile);
     }
 
     public RegistrationResult register(String username, String password) throws IOException {
@@ -43,87 +55,130 @@ public final class AccountRegistry {
         if (!isValidPassword(password)) {
             return new RegistrationResult(null, RegistrationError.INVALID_PASSWORD);
         }
-        String key = normalizeKey(username);
-        synchronized (this) {
-            if (accounts.containsKey(key)) {
-                return new RegistrationResult(null, RegistrationError.DUPLICATE_USERNAME);
-            }
+        if (findByUsername(username).isPresent()) {
+            return new RegistrationResult(null, RegistrationError.DUPLICATE_USERNAME);
         }
 
         Account account = new Account(username, PasswordHasher.hash(password), Instant.now());
-        synchronized (this) {
-            if (accounts.containsKey(key)) {
-                return new RegistrationResult(null, RegistrationError.DUPLICATE_USERNAME);
-            }
-            saveWith(account);
-            accounts.put(key, account);
-            return new RegistrationResult(account, null);
+        try (Connection connection = open();
+             PreparedStatement insert = connection.prepareStatement(INSERT_ACCOUNT + " ON CONFLICT(username) DO NOTHING")) {
+            int added = insertAccount(insert, account);
+            return added == 1 ? new RegistrationResult(account, null)
+                    : new RegistrationResult(null, RegistrationError.DUPLICATE_USERNAME);
+        } catch (SQLException failure) {
+            throw new IOException("Account could not be saved", failure);
         }
     }
 
-    public synchronized Optional<Account> findByUsername(String username) {
+    public Optional<Account> findByUsername(String username) throws IOException {
         if (!isValidUsername(username)) {
             return Optional.empty();
         }
-        return Optional.ofNullable(accounts.get(normalizeKey(username)));
+        try (Connection connection = open();
+             PreparedStatement select = connection.prepareStatement(
+                     "SELECT username, password_hash, created_at FROM accounts WHERE username = ?")) {
+            select.setString(1, username);
+            try (var row = select.executeQuery()) {
+                return row.next() ? Optional.of(new Account(
+                        row.getString(1), row.getString(2), Instant.parse(row.getString(3)))) : Optional.empty();
+            }
+        } catch (SQLException | DateTimeParseException failure) {
+            throw new IOException("Account could not be read", failure);
+        }
     }
 
-    public synchronized int count() {
-        return accounts.size();
+    public Optional<Account> authenticate(String username, String password) throws IOException {
+        if (!isValidPassword(password)) {
+            return Optional.empty();
+        }
+        Optional<Account> account = findByUsername(username);
+        String hash = account.map(Account::passwordHash).orElse(UNKNOWN_ACCOUNT_HASH);
+        return PasswordHasher.verify(password, hash) ? account : Optional.empty();
     }
 
-    private void load() throws IOException {
+    public int count() throws IOException {
+        try (Connection connection = open();
+             var statement = connection.createStatement();
+             var row = statement.executeQuery("SELECT count(*) FROM accounts")) {
+            row.next();
+            return row.getInt(1);
+        } catch (SQLException failure) {
+            throw new IOException("Accounts could not be counted", failure);
+        }
+    }
+
+    private Connection open() throws SQLException {
+        var config = new SQLiteConfig();
+        config.setBusyTimeout(BUSY_TIMEOUT_MS);
+        config.enforceForeignKeys(true);
+        config.setTransactionMode(SQLiteConfig.TransactionMode.IMMEDIATE);
+        return DriverManager.getConnection(databaseUrl, config.toProperties());
+    }
+
+    private void initialize(Path legacyFile) throws IOException {
+        try (Connection connection = open(); var statement = connection.createStatement()) {
+            // Reserve the write transaction before reading the version so two startups cannot both import.
+            connection.setAutoCommit(false);
+            try {
+                int version;
+                try (var row = statement.executeQuery("PRAGMA user_version")) {
+                    row.next();
+                    version = row.getInt(1);
+                }
+                if (version == 0) {
+                    statement.executeUpdate("""
+                            CREATE TABLE accounts (
+                                username TEXT NOT NULL PRIMARY KEY COLLATE NOCASE,
+                                password_hash TEXT NOT NULL,
+                                created_at TEXT NOT NULL
+                            )
+                            """);
+                    importLegacyAccounts(connection, legacyFile);
+                    statement.executeUpdate("PRAGMA user_version = " + SCHEMA_VERSION);
+                } else if (version != SCHEMA_VERSION) {
+                    throw new IOException("Unsupported account database schema version: " + version);
+                }
+                connection.commit();
+            } catch (IOException | SQLException failure) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackFailure) {
+                    failure.addSuppressed(rollbackFailure);
+                }
+                throw failure;
+            }
+        } catch (SQLException failure) {
+            throw new IOException("Account database could not be initialized", failure);
+        }
+    }
+
+    private static void importLegacyAccounts(Connection connection, Path legacyFile) throws IOException, SQLException {
         List<String> lines;
         try {
-            lines = Files.readAllLines(file);
+            lines = Files.readAllLines(legacyFile);
         } catch (NoSuchFileException missing) {
             return;
         }
-        for (String line : lines) {
-            String[] fields = line.split("\t", -1);
-            if (fields.length != 3 || !isValidUsername(fields[0]) || !PasswordHasher.isEncodedHash(fields[1])) {
-                throw new IOException("Invalid account file");
-            }
-            Account account;
-            try {
-                account = new Account(fields[0], fields[1], Instant.parse(fields[2]));
-            } catch (DateTimeParseException malformed) {
-                throw new IOException("Invalid account file");
-            }
-            if (accounts.putIfAbsent(normalizeKey(account.username()), account) != null) {
-                throw new IOException("Duplicate username in account file");
+        try (PreparedStatement insert = connection.prepareStatement(INSERT_ACCOUNT)) {
+            for (String line : lines) {
+                String[] fields = line.split("\t", -1);
+                if (fields.length != 3 || !isValidUsername(fields[0]) || !PasswordHasher.isEncodedHash(fields[1])) {
+                    throw new IOException("Invalid legacy account file");
+                }
+                try {
+                    insertAccount(insert, new Account(fields[0], fields[1], Instant.parse(fields[2])));
+                } catch (DateTimeParseException malformed) {
+                    throw new IOException("Invalid legacy account file");
+                }
             }
         }
     }
 
-    private void saveWith(Account account) throws IOException {
-        List<String> lines = new ArrayList<>(accounts.size() + 1);
-        for (Account stored : accounts.values()) {
-            lines.add(encode(stored));
-        }
-        lines.add(encode(account));
-        Path directory = file.getParent();
-        Files.createDirectories(directory);
-        Path temporary = Files.createTempFile(directory, ".accounts-", ".tmp");
-        try {
-            Files.write(temporary, lines);
-            try (FileChannel channel = FileChannel.open(temporary, StandardOpenOption.WRITE)) {
-                channel.force(true);
-            }
-            // Publish the complete file before making the account visible in memory.
-            Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } catch (IOException saveFailure) {
-            try {
-                Files.deleteIfExists(temporary);
-            } catch (IOException cleanupFailure) {
-                saveFailure.addSuppressed(cleanupFailure);
-            }
-            throw saveFailure;
-        }
-    }
-
-    private static String encode(Account account) {
-        return account.username() + "\t" + account.passwordHash() + "\t" + account.createdAt();
+    private static int insertAccount(PreparedStatement insert, Account account) throws SQLException {
+        insert.setString(1, account.username());
+        insert.setString(2, account.passwordHash());
+        insert.setString(3, account.createdAt().toString());
+        return insert.executeUpdate();
     }
 
     private static boolean isValidUsername(String username) {
@@ -137,10 +192,6 @@ public final class AccountRegistry {
         int length = password.codePointCount(0, password.length());
         return length >= MIN_PASSWORD_LENGTH && length <= MAX_PASSWORD_LENGTH
                 && password.codePoints().noneMatch(Character::isISOControl);
-    }
-
-    private static String normalizeKey(String username) {
-        return username.toLowerCase(Locale.ROOT);
     }
 
     public enum RegistrationError {

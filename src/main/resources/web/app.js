@@ -6,8 +6,8 @@ const connection = document.querySelector('#connection');
 const reconnect = document.querySelector('#reconnect');
 const roomReconnect = document.querySelector('#room-reconnect');
 const lobby = document.querySelector('#lobby');
-const guestForm = document.querySelector('#guest-form');
-const guestCode = document.querySelector('#guest-code');
+const roomForm = document.querySelector('#room-form');
+const roomInputCode = document.querySelector('#room-input-code');
 const enterRoom = document.querySelector('#enter-room');
 const lobbyFeedback = document.querySelector('#lobby-feedback');
 const roomDetails = document.querySelector('#room-details');
@@ -511,10 +511,10 @@ async function act(action, button) {
   }
 }
 
-guestForm.addEventListener('submit', async event => {
+roomForm.addEventListener('submit', async event => {
   event.preventDefault();
   if (busy) return;
-  const form = new FormData(guestForm);
+  const form = new FormData(roomForm);
   busy = true;
   writeText(lobbyFeedback, '');
   render();
@@ -523,11 +523,13 @@ guestForm.addEventListener('submit', async event => {
     const response = await postForm('/api/room', form);
     if (response.ok) {
       acceptState(await response.json());
+    } else if (response.status === 401) {
+      window.location.assign('/login?next=play');
     } else if (response.status === 409 && (await response.text()) === 'Already in a room') {
       await loadState();
     } else {
       const messages = {
-        400: 'Γράψε ένα όνομα και, για συμμετοχή, έναν έγκυρο κωδικό 8 χαρακτήρων.',
+        400: 'Για συμμετοχή, γράψε έναν έγκυρο κωδικό 8 χαρακτήρων.',
         404: 'Δεν βρέθηκε δωμάτιο με αυτόν τον κωδικό.',
         409: 'Το δωμάτιο έχει ήδη δύο παίκτες.',
         503: 'Ο φάρος δεν έχει χώρο για νέο δωμάτιο.',
@@ -535,7 +537,7 @@ guestForm.addEventListener('submit', async event => {
       writeText(lobbyFeedback, messages[response.status] ?? 'Δεν έγινε η σύνδεση. Δοκίμασε ξανά.');
     }
   } catch {
-    // If the response was interrupted, check whether the guest cookie arrived.
+    // The room may have been created before the connection dropped.
     await loadState();
     if (!state) writeText(lobbyFeedback, 'Δεν έγινε η σύνδεση. Δοκίμασε ξανά.');
   } finally {
@@ -545,8 +547,8 @@ guestForm.addEventListener('submit', async event => {
   }
 });
 
-guestCode.addEventListener('input', () => {
-  enterRoom.textContent = guestCode.value ? 'Μπες στο δωμάτιο' : 'Δημιούργησε δωμάτιο';
+roomInputCode.addEventListener('input', () => {
+  enterRoom.textContent = roomInputCode.value ? 'Μπες στο δωμάτιο' : 'Δημιούργησε δωμάτιο';
 });
 controls.forEach(button => button.addEventListener('click', () => act(button.dataset.action, button)));
 reconnect.addEventListener('click', refresh);

@@ -39,7 +39,7 @@ class DemoServerTest {
 
     @BeforeEach
     void start() throws IOException {
-        server = new DemoServer(0, temporaryDirectory.resolve("accounts.tsv"));
+        server = new DemoServer(0, temporaryDirectory.resolve("escapehub.db"));
         server.start();
         player = newPlayer();
     }
@@ -75,8 +75,15 @@ class DemoServerTest {
         return post(client, ENGINE, "action=" + action + "&revision=" + revision);
     }
 
-    private HttpResponse<String> enter(HttpClient client, String name, String code) throws Exception {
-        return post(client, ROOM, "name=" + URLEncoder.encode(name, StandardCharsets.UTF_8) + "&code=" + code);
+    private void signIn(HttpClient client, String username) throws Exception {
+        String credentials = "username=" + username + "&password=Password123";
+        assertThat(post(client, ACCOUNTS, credentials).statusCode()).isIn(201, 409);
+        assertThat(post(client, "/login", credentials + "&next=").statusCode()).isEqualTo(303);
+    }
+
+    private HttpResponse<String> enter(HttpClient client, String username, String code) throws Exception {
+        signIn(client, username);
+        return post(client, ROOM, "code=" + code);
     }
 
     private static String roomCode(HttpResponse<String> response) {
@@ -91,17 +98,19 @@ class DemoServerTest {
     }
 
     @Test
-    void catalogLinksToTheGuestMissionAndBack() throws Exception {
+    void catalogLinksToTheProtectedMissionAndBack() throws Exception {
         String catalog = get(player, "/").body();
         assertThat(catalog).contains("href=\"/play\"");
-        assertThat(catalog).doesNotContain("id=\"guest-form\"");
+        assertThat(catalog).doesNotContain("id=\"room-form\"");
+        signIn(player, "Keeper");
         String mission = get(player, "/play").body();
-        assertThat(mission).contains("id=\"guest-form\"");
+        assertThat(mission).contains("id=\"room-form\"");
         assertThat(mission).contains("class=\"brand catalog-back\" href=\"/\"");
     }
 
     @Test
     void servesTheSceneAndOnlyAllowlistedResources() throws Exception {
+        signIn(player, "Keeper");
         for (String path : List.of("/", "/play", "/app.js", "/style.css", "/lighthouse.png")) {
             HttpResponse<String> response = get(player, path);
             assertThat(response.statusCode()).isEqualTo(200);
@@ -128,11 +137,11 @@ class DemoServerTest {
 
     @Test
     void engineRejectsWrongActionsAndKeepsTheLastSafeStep() throws Exception {
-        var initial = enter(player, "Άννα", "");
-        assertThat(initial.headers().firstValue("Set-Cookie").orElseThrow()).contains("HttpOnly; SameSite=Strict");
+        var initial = enter(player, "Ana", "");
+        assertThat(initial.statusCode()).isEqualTo(201);
 
         try (HttpClient operator = newPlayer()) {
-            enter(operator, "Μάνος", roomCode(initial));
+            enter(operator, "Manos", roomCode(initial));
             assertProgress(act(player, "open-valve", 0), 1, false);
 
             var wrong = act(player, "vent-line", 1);
@@ -146,13 +155,13 @@ class DemoServerTest {
 
     @Test
     void engineManualAndControlsBelongToDifferentPlayers() throws Exception {
-        String code = roomCode(enter(player, "Άννα", ""));
+        String code = roomCode(enter(player, "Ana", ""));
         try (HttpClient operator = newPlayer()) {
             assertThat(get(operator, ENGINE).statusCode()).isEqualTo(401);
-            var joined = enter(operator, "Μάνος & \"Μ\"", code.toLowerCase(Locale.ROOT));
+            var joined = enter(operator, "Manos", code.toLowerCase(Locale.ROOT));
 
             assertThat(joined.statusCode()).isEqualTo(200);
-            assertThat(joined.body()).contains("\"seat\":1", "Μηδενική πίεση", "Μάνος &");
+            assertThat(joined.body()).contains("\"seat\":1", "Μηδενική πίεση", "Manos");
             assertThat(get(player, ENGINE).body()).contains("\"seat\":0", "\"manual\":null");
             assertThat(act(operator, "open-valve", 0).statusCode()).isEqualTo(409);
             solvePath(player, operator, "engine");
@@ -165,13 +174,13 @@ class DemoServerTest {
     void radioShowsPrivateSignalsAndRequiresBothSessions() throws Exception {
         assertThat(get(player, "/api/radio").statusCode()).isEqualTo(401);
         assertThat(post(player, "/api/radio", "signal=000").statusCode()).isEqualTo(401);
-        String code = roomCode(enter(player, "Άννα", ""));
+        String code = roomCode(enter(player, "Ana", ""));
         String firstSignal = radioSignal(player);
         assertThat(firstSignal.chars().distinct().count()).isEqualTo(3);
         assertThat(post(player, "/api/radio", "signal=" + firstSignal).statusCode()).isEqualTo(409);
 
         try (HttpClient partner = newPlayer(); HttpClient outsider = newPlayer()) {
-            assertThat(enter(partner, "Άννα", code).statusCode()).isEqualTo(200);
+            assertThat(enter(partner, "Dana", code).statusCode()).isEqualTo(200);
             assertThat(get(partner, "/api/radio").body()).contains("\"signal\":null", "\"message\":null", "−−−−−");
             assertThat(get(player, "/api/radio").body()).contains("\"key\":[]");
             assertThat(get(player, ENGINE).body()).doesNotContain("\"signal\"");
@@ -182,7 +191,7 @@ class DemoServerTest {
             assertThat(get(player, ENGINE).body()).contains("\"message\":\"" + firstSignal + "\"");
             assertThat(get(partner, ENGINE).body()).contains("\"message\":\"" + firstSignal + "\"");
             assertProgress(get(player, ENGINE), 0, false);
-            assertThat(enter(outsider, "Μάνος", "").statusCode()).isEqualTo(201);
+            assertThat(enter(outsider, "Manos", "").statusCode()).isEqualTo(201);
             assertThat(get(outsider, ENGINE).body()).contains("\"message\":null");
         }
     }
@@ -217,6 +226,7 @@ class DemoServerTest {
 
     @Test
     void playAllowsFramingWikidataAndLeavesTheCatalogClosedToFrames() throws Exception {
+        signIn(player, "Keeper");
         var play = get(player, "/play");
         var catalog = get(player, "/");
 
@@ -383,30 +393,32 @@ class DemoServerTest {
 
     @Test
     void separateRoomsHaveSeparateProgressAndUnknownCodesAreRejected() throws Exception {
-        assertThat(enter(player, "Άννα", "DEADBEEF").statusCode()).isEqualTo(404);
-        HttpResponse<String> first = enter(player, "Άννα", "");
+        assertThat(enter(player, "Ana", "DEADBEEF").statusCode()).isEqualTo(404);
+        HttpResponse<String> first = enter(player, "Ana", "");
         try (HttpClient operator = newPlayer()) {
             enter(operator, "Dana", roomCode(first));
             assertProgress(act(player, "open-valve", 0), 1, false);
         }
         try (HttpClient other = newPlayer()) {
-            HttpResponse<String> second = enter(other, "Μάνος", "");
+            HttpResponse<String> second = enter(other, "Manos", "");
             assertThat(roomCode(first)).isNotEqualTo(roomCode(second));
             assertProgress(get(other, ENGINE), 0, false);
             assertProgress(get(player, ENGINE), 1, false);
-            assertThat(enter(other, "Μάνος", roomCode(first)).statusCode()).isEqualTo(409);
+            assertThat(enter(other, "Manos", roomCode(first)).statusCode()).isEqualTo(409);
             assertThat(roomCode(get(other, ENGINE))).isEqualTo(roomCode(second));
         }
     }
 
     @Test
     void simultaneousJoinRequestsCanOnlyFillOneRemainingSeat() throws Exception {
-        String code = roomCode(enter(player, "Άννα", ""));
-        assertThat(enter(player, "Άννα", code).statusCode()).isEqualTo(200);
+        String code = roomCode(enter(player, "Ana", ""));
+        assertThat(enter(player, "Ana", code).statusCode()).isEqualTo(200);
         try (HttpClient other = newPlayer(); HttpClient third = newPlayer()) {
-            var firstJoin = other.sendAsync(formRequest(ROOM, "name=Guest+B&code=" + code),
+            signIn(other, "Second");
+            signIn(third, "Third");
+            var firstJoin = other.sendAsync(formRequest(ROOM, "code=" + code),
                     HttpResponse.BodyHandlers.ofString());
-            var secondJoin = third.sendAsync(formRequest(ROOM, "name=Guest+C&code=" + code),
+            var secondJoin = third.sendAsync(formRequest(ROOM, "code=" + code),
                     HttpResponse.BodyHandlers.ofString());
             assertThat(List.of(firstJoin.get().statusCode(), secondJoin.get().statusCode()))
                     .containsExactlyInAnyOrder(200, 409);
@@ -417,9 +429,9 @@ class DemoServerTest {
 
     @Test
     void simultaneousActionsCannotResetProgressFromTheSameRevision() throws Exception {
-        String code = roomCode(enter(player, "Άννα", ""));
+        String code = roomCode(enter(player, "Ana", ""));
         try (HttpClient other = newPlayer()) {
-            assertThat(enter(other, "Μάνος", code).statusCode()).isEqualTo(200);
+            assertThat(enter(other, "Manos", code).statusCode()).isEqualTo(200);
             HttpRequest request = formRequest(ENGINE, "action=open-valve&revision=0");
             var first = player.sendAsync(request, HttpResponse.BodyHandlers.ofString());
             var second = player.sendAsync(request, HttpResponse.BodyHandlers.ofString());
@@ -432,9 +444,9 @@ class DemoServerTest {
 
     @Test
     void simultaneousFindingsFromSeparatePathsAreSharedWithBothPlayers() throws Exception {
-        String code = roomCode(enter(player, "Άννα", ""));
+        String code = roomCode(enter(player, "Ana", ""));
         try (HttpClient other = newPlayer()) {
-            assertThat(enter(other, "Μάνος", code).statusCode()).isEqualTo(200);
+            assertThat(enter(other, "Manos", code).statusCode()).isEqualTo(200);
             assertProgress(act(player, "open-valve", 0), 1, false);
             assertProgress(act(player, "prime-pump", 1), 2, false);
             solvePath(player, other, "radio");
@@ -460,11 +472,11 @@ class DemoServerTest {
     @Test
     void cannotSubmitWithoutASessionOrInventACompletion() throws Exception {
         assertThat(act(player, "open-valve", 0).statusCode()).isEqualTo(401);
-        assertThat(enter(player, "  ", "").statusCode()).isEqualTo(400);
-        assertThat(enter(player, "Άννα", "xyz").statusCode()).isEqualTo(400);
-        assertThat(enter(player, "Μ\nΝ", "").statusCode()).isEqualTo(400);
-        assertThat(post(player, ROOM, "name=Guest&name=Other").statusCode()).isEqualTo(400);
-        assertThat(enter(player, "Άννα", "").statusCode()).isEqualTo(201);
+        signIn(player, "Ana");
+        assertThat(post(player, ROOM, "code=xyz").statusCode()).isEqualTo(400);
+        assertThat(post(player, ROOM, "code=&name=Guest").statusCode()).isEqualTo(400);
+        assertThat(post(player, ROOM, "code=&code=DEADBEEF").statusCode()).isEqualTo(400);
+        assertThat(post(player, ROOM, "code=").statusCode()).isEqualTo(201);
         assertThat(act(player, "power%3A240", 0).statusCode()).isEqualTo(400);
         assertThat(act(player, "start-generator&solved=true", 0).statusCode()).isEqualTo(400);
         assertThat(act(player, "x".repeat(513), 0).statusCode()).isEqualTo(413);
@@ -500,20 +512,25 @@ class DemoServerTest {
     }
 
     @Test
-    void reportsStorageFailureAndAllowsRegistrationAfterRecovery() throws Exception {
-        Path file = temporaryDirectory.resolve("accounts.tsv");
+    void reportsStorageFailureAndAllowsLoginAfterRecoveryAndRestart() throws Exception {
+        Path database = temporaryDirectory.resolve("escapehub.db");
         String form = "username=Keeper&password=Password123";
-        Files.createDirectory(file);
-
-        assertThat(post(player, ACCOUNTS, form).statusCode()).isEqualTo(503);
-
-        Files.delete(file);
         assertThat(post(player, ACCOUNTS, form).statusCode()).isEqualTo(201);
+        Path displaced = Files.move(database, temporaryDirectory.resolve("displaced.db"));
+        Files.createDirectory(database);
+
+        assertThat(post(player, ACCOUNTS, "username=Second&password=Password123").statusCode()).isEqualTo(503);
+        assertThat(post(player, "/login", form + "&next=").statusCode()).isEqualTo(503);
+
+        Files.delete(database);
+        Files.move(displaced, database);
         server.close();
-        server = new DemoServer(0, file);
+        server = new DemoServer(0, database);
         server.start();
 
         assertThat(post(player, ACCOUNTS, form).statusCode()).isEqualTo(409);
+        assertThat(post(player, "/login", form + "&next=play").statusCode()).isEqualTo(303);
+        assertThat(get(player, "/play").statusCode()).isEqualTo(200);
     }
 
     @Test
@@ -528,9 +545,93 @@ class DemoServerTest {
     }
 
     @Test
+    void requiresAnAccountForTheMissionAndEveryGameEndpoint() throws Exception {
+        var mission = get(player, "/play");
+        assertThat(mission.statusCode()).isEqualTo(303);
+        assertThat(mission.headers().firstValue("Location")).contains("/login?next=play");
+        assertThat(get(player, "/login?next=play").body())
+                .contains("name=\"next\" value=\"play\"", "href=\"/register?next=play\"");
+        assertThat(get(player, "/register?next=play").body()).contains("href=\"/login?next=play\"");
+        assertThat(post(player, ROOM, "code=").statusCode()).isEqualTo(401);
+        assertThat(post(player, ROOM, "code=DEADBEEF").statusCode()).isEqualTo(401);
+        for (String endpoint : List.of(ENGINE, "/api/archive", "/api/radio", LANTERN)) {
+            assertThat(post(player, endpoint, "action=ignored").statusCode()).isEqualTo(401);
+        }
+    }
+
+    @Test
+    void logsInWithAnExistingAccountAndOnlyRedirectsToKnownPages() throws Exception {
+        post(player, ACCOUNTS, "username=Keeper&password=Password123");
+
+        var login = post(player, "/login", "username=keeper&password=Password123&next=play");
+
+        assertThat(login.statusCode()).isEqualTo(303);
+        assertThat(login.headers().firstValue("Location")).contains("/play");
+        assertThat(login.headers().firstValue("Set-Cookie").orElseThrow())
+                .contains("HttpOnly", "SameSite=Strict", "Max-Age=28800");
+        assertThat(get(player, "/play").statusCode()).isEqualTo(200);
+        assertThat(get(player, "/").body()).contains("Keeper", "Αποσύνδεση");
+        var room = post(player, ROOM, "code=");
+        assertThat(room.statusCode()).isEqualTo(201);
+        assertThat(room.body()).contains("\"players\":[\"Keeper\"]");
+        var outbound = post(player, "/login", "username=Keeper&password=Password123&next=https%3A%2F%2Fother.example");
+        assertThat(outbound.headers().firstValue("Location")).contains("/");
+    }
+
+    @Test
+    void rejectsIncorrectCredentialsWithTheSameMessageAndNoCookie() throws Exception {
+        post(player, ACCOUNTS, "username=Keeper&password=Password123");
+
+        var wrong = post(player, "/login", "username=Keeper&password=WrongPassword&next=play");
+        var unknown = post(player, "/login", "username=Nobody&password=WrongPassword&next=play");
+
+        assertThat(wrong.statusCode()).isEqualTo(401);
+        assertThat(unknown.statusCode()).isEqualTo(401);
+        assertThat(wrong.body()).isEqualTo(unknown.body()).contains("λανθασμένα");
+        assertThat(wrong.headers().firstValue("Set-Cookie")).isEmpty();
+        assertThat(unknown.headers().firstValue("Set-Cookie")).isEmpty();
+    }
+
+    @Test
+    void limitsRepeatedLoginAttempts() throws Exception {
+        String credentials = "username=Unknown&password=short&next=";
+        for (int attempt = 0; attempt < 30; attempt++) {
+            assertThat(post(player, "/login", credentials).statusCode()).isEqualTo(401);
+        }
+
+        var limited = post(player, "/login", credentials);
+
+        assertThat(limited.statusCode()).isEqualTo(429);
+        assertThat(limited.headers().firstValue("Retry-After")).contains("60");
+        assertThat(limited.headers().firstValue("Set-Cookie")).isEmpty();
+    }
+
+    @Test
+    void logoutRevokesTheCookieAndSigningBackInUsesTheSameRoomSeat() throws Exception {
+        post(player, ACCOUNTS, "username=Keeper&password=Password123");
+        var login = post(player, "/login", "username=Keeper&password=Password123&next=play");
+        String oldCookie = login.headers().firstValue("Set-Cookie").orElseThrow().split(";")[0];
+        String code = roomCode(post(player, ROOM, "code="));
+
+        var logout = post(player, "/logout", "confirm=yes");
+        var oldRequest = HttpRequest.newBuilder(URI.create(server.url() + ENGINE)).header("Cookie", oldCookie).build();
+
+        assertThat(logout.headers().firstValue("Set-Cookie").orElseThrow()).contains("Max-Age=0");
+        assertThat(get(player, "/play").statusCode()).isEqualTo(303);
+        try (HttpClient unauthenticated = newPlayer()) {
+            assertThat(unauthenticated.send(oldRequest, HttpResponse.BodyHandlers.ofString()).statusCode())
+                    .isEqualTo(401);
+        }
+        signIn(player, "Keeper");
+        var resumed = get(player, ENGINE);
+        assertThat(roomCode(resumed)).isEqualTo(code);
+        assertThat(resumed.body()).contains("\"seat\":0", "\"players\":[\"Keeper\"]");
+    }
+
+    @Test
     void rejectsCrossOriginAndWrongMethodRequests() throws Exception {
-        enter(player, "Άννα", "");
-        for (String path : List.of(ROOM, ENGINE, ACCOUNTS)) {
+        enter(player, "Ana", "");
+        for (String path : List.of(ROOM, ENGINE, ACCOUNTS, "/login", "/logout")) {
             URI uri = URI.create(server.url() + path);
             HttpRequest crossOrigin = HttpRequest.newBuilder(uri).header("Origin", "https://other.example")
                     .POST(HttpRequest.BodyPublishers.ofString("name=Guest")).build();
