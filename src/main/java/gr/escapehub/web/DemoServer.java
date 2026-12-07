@@ -760,7 +760,7 @@ public final class DemoServer implements AutoCloseable {
 
         private int reject(String puzzleName) {
             int failures = failedAttempts.merge(puzzleName, 1, (current, added) -> Math.min(4, current + added));
-            retryAfter.put(puzzleName, Instant.now().plusSeconds(Math.min(60, 8L << (failures - 1))));
+            retryAfter.put(puzzleName, Instant.now().plusSeconds(Math.min(12, 3L * failures)));
             return 422;
         }
 
