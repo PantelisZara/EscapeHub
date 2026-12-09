@@ -6,10 +6,13 @@ import gr.escapehub.account.Account;
 import gr.escapehub.account.AccountRegistry;
 import gr.escapehub.account.TeamRegistry;
 import gr.escapehub.mission.ArchivePuzzle;
+import gr.escapehub.mission.MissionDefinition;
+import gr.escapehub.mission.MissionDefinition.PuzzleType;
 import gr.escapehub.mission.MissionProgress;
 import gr.escapehub.mission.RadioPuzzle;
 import gr.escapehub.mission.SequentialPuzzle;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
@@ -34,7 +37,6 @@ import java.util.stream.Collectors;
 
 public final class DemoServer implements AutoCloseable {
     private static final int MAX_ROOMS = 64;
-    private static final int MAX_PLAYERS = 2;
     private static final Duration LOGIN_LIFETIME = Duration.ofHours(8);
     private static final int LOGIN_ATTEMPTS_PER_MINUTE = 30;
     private static final String LOGIN_COOKIE = "escapehub-account";
@@ -55,6 +57,7 @@ public final class DemoServer implements AutoCloseable {
             "/fonts/GFSNeohellenic.ttf", "fonts/GFSNeohellenic.ttf");
     private final HttpServer server;
     private final ArchiveWeather weather;
+    private final MissionDefinition lighthouse;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final SecureRandom random = new SecureRandom();
     private final Map<String, Room> rooms = new HashMap<>();
@@ -74,12 +77,34 @@ public final class DemoServer implements AutoCloseable {
 
     private DemoServer(String bindAddress, int port, ArchiveWeather weather, Path databaseFile, Path legacyFile)
             throws IOException {
+        lighthouse = loadLighthouse();
         accounts = new AccountRegistry(databaseFile, legacyFile);
         teams = new TeamRegistry(accounts);
         this.weather = weather;
         server = HttpServer.create(new InetSocketAddress(bindAddress, port), 0);
         server.setExecutor(executor);
         server.createContext("/", this::handle);
+    }
+
+    private static MissionDefinition loadLighthouse() throws IOException {
+        try (var source = DemoServer.class.getResourceAsStream("/missions/catalog.properties")) {
+            if (source == null) {
+                throw new IOException("Missing mission catalog");
+            }
+            var definition = MissionDefinition.loadCatalog(
+                    new InputStreamReader(source, StandardCharsets.UTF_8)).get("lighthouse");
+            // Lighthouse handlers assign clues to two fixed seats and support these three paths.
+            if (definition == null || definition.minPlayers() != 2 || definition.maxPlayers() != 2
+                    || !Set.copyOf(definition.paths()).equals(Set.of(
+                            new MissionDefinition.Path("archive", PuzzleType.ARCHIVE),
+                            new MissionDefinition.Path("engine-room", PuzzleType.SEQUENTIAL),
+                            new MissionDefinition.Path("radio", PuzzleType.RADIO)))) {
+                throw new IOException("Invalid lighthouse definition");
+            }
+            return definition;
+        } catch (IllegalArgumentException invalid) {
+            throw new IOException("Invalid mission catalog", invalid);
+        }
     }
 
     public void start() {
@@ -240,7 +265,8 @@ public final class DemoServer implements AutoCloseable {
                     <button class="text-button" name="confirm" value="yes">Αποσύνδεση</button>
                   </form>
                   """.formatted(username);
-        renderPage(exchange, "catalog.html", 200, Map.of("{{account-nav}}", navigation));
+        renderPage(exchange, "catalog.html", 200, Map.of(
+                "{{account-nav}}", navigation, "{{lighthouse-title}}", escapeHtml(lighthouse.title())));
     }
 
     private synchronized void teamsPage(HttpExchange exchange, String method) throws IOException {
@@ -510,7 +536,7 @@ public final class DemoServer implements AutoCloseable {
             if (rooms.size() >= MAX_ROOMS) {
                 return new Entry(503, null, "Demo full; restart the server", -1);
             }
-            room = new Room(newSignal(), weather);
+            room = new Room(lighthouse, newSignal(), weather);
             rooms.put(teamCode, room);
         }
         int seat = room.addPlayer(username);
@@ -718,10 +744,10 @@ public final class DemoServer implements AutoCloseable {
     private record Completion(Instant completedAt, long durationSeconds) { }
 
     private static final class Room {
-        private final List<String> players = new ArrayList<>(MAX_PLAYERS);
-        private final MissionProgress progress = new MissionProgress(List.of("archive", "engine-room", "radio"));
-        private final SequentialPuzzle puzzle = new SequentialPuzzle(
-                progress, "engine-room", MECHANISMS, "power:" + GENERATOR_POWER);
+        private final List<String> players = new ArrayList<>();
+        private final MissionDefinition definition;
+        private final MissionProgress progress;
+        private final SequentialPuzzle puzzle;
         private final ArchivePuzzle archive;
         private final ArchiveWeather weather;
         private final RadioPuzzle radio;
@@ -731,10 +757,13 @@ public final class DemoServer implements AutoCloseable {
         private boolean archiveIdentified;
         private final Map<String, Instant> retryAfter = new HashMap<>();
         private final Map<String, Integer> failedAttempts = new HashMap<>();
-        private final boolean[] lanternConfirmed = new boolean[MAX_PLAYERS];
+        private final boolean[] lanternConfirmed = new boolean[2];
         private Completion completion;
 
-        Room(String signal, ArchiveWeather weather) {
+        Room(MissionDefinition definition, String signal, ArchiveWeather weather) {
+            this.definition = definition;
+            progress = new MissionProgress(definition.paths().stream().map(MissionDefinition.Path::id).toList());
+            puzzle = new SequentialPuzzle(progress, "engine-room", MECHANISMS, "power:" + GENERATOR_POWER);
             this.weather = weather;
             lanternSetting = weather.setting();
             archive = new ArchivePuzzle(progress, lanternSetting);
@@ -742,7 +771,7 @@ public final class DemoServer implements AutoCloseable {
         }
 
         synchronized int addPlayer(String name) {
-            if (players.size() == MAX_PLAYERS) {
+            if (players.size() >= definition.maxPlayers()) {
                 return -1;
             }
             players.add(name);
@@ -750,7 +779,7 @@ public final class DemoServer implements AutoCloseable {
         }
 
         synchronized ActionResult confirmSignal(int seat, String signal) {
-            if (seat != 0 || players.size() < MAX_PLAYERS) {
+            if (seat != 0 || !definition.acceptsPlayerCount(players.size())) {
                 return new ActionResult(409, radioSnapshot(seat));
             }
             if (waiting("radio")) {
@@ -761,7 +790,7 @@ public final class DemoServer implements AutoCloseable {
         }
 
         synchronized ActionResult confirmArchive(int seat, String record, String setting) {
-            if (players.size() < MAX_PLAYERS || (!record.isEmpty() && seat != 1)
+            if (!definition.acceptsPlayerCount(players.size()) || (!record.isEmpty() && seat != 1)
                     || (!setting.isEmpty() && (seat != 0 || !archiveIdentified))) {
                 return new ActionResult(409, snapshot(seat));
             }
@@ -823,13 +852,13 @@ public final class DemoServer implements AutoCloseable {
                     .collect(Collectors.joining(" / ")) : null;
             String key = seat == 1 ? MORSE_DIGITS.stream().map(Room::quote).collect(Collectors.joining(",")) : "";
             return "{\"signal\":" + quote(signal) + ",\"key\":[" + key + "]"
-                    + ",\"ready\":" + (players.size() == MAX_PLAYERS)
+                    + ",\"ready\":" + definition.acceptsPlayerCount(players.size())
                     + ",\"message\":" + quote(radio.message()) + "}";
         }
 
         synchronized ActionResult act(int seat, String action, long expectedRevision) {
             // A delayed click must not overwrite progress made by another request.
-            if (seat != 0 || players.size() < MAX_PLAYERS || revision != expectedRevision) {
+            if (seat != 0 || !definition.acceptsPlayerCount(players.size()) || revision != expectedRevision) {
                 return new ActionResult(409, snapshot(seat));
             }
             if (waiting("engine")) {
