@@ -6,6 +6,8 @@ import gr.escapehub.account.Account;
 import gr.escapehub.account.AccountRegistry;
 import gr.escapehub.account.ShiftStore;
 import gr.escapehub.account.TeamRegistry;
+import gr.escapehub.mission.AlpsLobby;
+import gr.escapehub.mission.AlpsLobby.Role;
 import gr.escapehub.mission.ArchivePuzzle;
 import gr.escapehub.mission.MissionDefinition;
 import gr.escapehub.mission.MissionDefinition.PuzzleType;
@@ -25,6 +27,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -54,11 +57,15 @@ public final class DemoServer implements AutoCloseable {
             "/", "catalog.html", "/play", "index.html", "/style.css", "style.css", "/app.js", "app.js",
             "/register", "register.html", "/register.js", "register.js",
             "/lighthouse.png", "lighthouse.png",
+            "/alps-train.webp", "alps-train.webp",
             "/fonts/GFSDidot-Regular.ttf", "fonts/GFSDidot-Regular.ttf",
             "/fonts/GFSNeohellenic.ttf", "fonts/GFSNeohellenic.ttf");
     private final HttpServer server;
     private final ArchiveWeather weather;
     private final MissionDefinition lighthouse;
+    private final MissionDefinition alps;
+    private final Map<String, AlpsLobby> alpsTeams = new HashMap<>();
+    private final Set<String> alpsSolo = new HashSet<>();
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final SecureRandom random = new SecureRandom();
     private final Map<String, Room> rooms = new HashMap<>();
@@ -79,7 +86,17 @@ public final class DemoServer implements AutoCloseable {
 
     private DemoServer(String bindAddress, int port, ArchiveWeather weather, Path databaseFile, Path legacyFile)
             throws IOException {
-        lighthouse = loadLighthouse();
+        var catalog = loadMissionCatalog();
+        lighthouse = catalog.get("lighthouse");
+        alps = catalog.get("elvetikes-alpeis");
+        // Lighthouse handlers assign clues to two fixed seats and support these three paths.
+        if (alps == null || lighthouse == null || lighthouse.minPlayers() != 2 || lighthouse.maxPlayers() != 2
+                || !Set.copyOf(lighthouse.paths()).equals(Set.of(
+                        new MissionDefinition.Path("archive", PuzzleType.ARCHIVE),
+                        new MissionDefinition.Path("engine-room", PuzzleType.SEQUENTIAL),
+                        new MissionDefinition.Path("radio", PuzzleType.RADIO)))) {
+            throw new IOException("Missing Alps definition or incompatible Lighthouse definition");
+        }
         accounts = new AccountRegistry(databaseFile, legacyFile);
         teams = new TeamRegistry(accounts);
         shifts = new ShiftStore(accounts);
@@ -89,22 +106,12 @@ public final class DemoServer implements AutoCloseable {
         server.createContext("/", this::handle);
     }
 
-    private static MissionDefinition loadLighthouse() throws IOException {
+    private static Map<String, MissionDefinition> loadMissionCatalog() throws IOException {
         try (var source = DemoServer.class.getResourceAsStream("/missions/catalog.properties")) {
             if (source == null) {
                 throw new IOException("Missing mission catalog");
             }
-            var definition = MissionDefinition.loadCatalog(
-                    new InputStreamReader(source, StandardCharsets.UTF_8)).get("lighthouse");
-            // Lighthouse handlers assign clues to two fixed seats and support these three paths.
-            if (definition == null || definition.minPlayers() != 2 || definition.maxPlayers() != 2
-                    || !Set.copyOf(definition.paths()).equals(Set.of(
-                            new MissionDefinition.Path("archive", PuzzleType.ARCHIVE),
-                            new MissionDefinition.Path("engine-room", PuzzleType.SEQUENTIAL),
-                            new MissionDefinition.Path("radio", PuzzleType.RADIO)))) {
-                throw new IOException("Invalid lighthouse definition");
-            }
-            return definition;
+            return MissionDefinition.loadCatalog(new InputStreamReader(source, StandardCharsets.UTF_8));
         } catch (IllegalArgumentException invalid) {
             throw new IOException("Invalid mission catalog", invalid);
         }
@@ -158,6 +165,8 @@ public final class DemoServer implements AutoCloseable {
                 logout(exchange, method);
             } else if (path.equals("/teams")) {
                 teamsPage(exchange, method);
+            } else if (path.equals("/alps")) {
+                alpsPage(exchange, method);
             } else if (path.equals("/api/room")) {
                 enterRoom(exchange, method);
             } else if (path.equals("/api/accounts")) {
@@ -206,6 +215,7 @@ public final class DemoServer implements AutoCloseable {
                     case "/style.css" -> "text/css";
                     case "/app.js", "/register.js" -> "text/javascript";
                     case "/lighthouse.png" -> "image/png";
+                    case "/alps-train.webp" -> "image/webp";
                     case "/fonts/GFSDidot-Regular.ttf", "/fonts/GFSNeohellenic.ttf" -> "font/ttf";
                     default -> "text/html";
                 };
@@ -288,8 +298,145 @@ public final class DemoServer implements AutoCloseable {
         renderPage(exchange, "catalog.html", 200, Map.of(
                 "{{account-nav}}", navigation,
                 "{{lighthouse-title}}", escapeHtml(lighthouse.title()),
+                "{{alps-title}}", escapeHtml(alps.title()),
                 "{{mission-progress}}", progressNote,
                 "{{mission-action}}", actionLabel));
+    }
+
+    private void alpsPage(HttpExchange exchange, String method) throws IOException {
+        String username = signedInUsername(exchange);
+        if (username == null) {
+            redirect(exchange, "/login");
+            return;
+        }
+        if (method.equals("GET")) {
+            handleAlpsLobby(exchange, username, Map.of());
+        } else if (method.equals("POST")) {
+            var form = readForm(exchange);
+            if (form != null) {
+                handleAlpsLobby(exchange, username, form);
+            }
+        } else {
+            methodNotAllowed(exchange, "GET, POST");
+        }
+    }
+
+    private synchronized void handleAlpsLobby(HttpExchange exchange, String username, Map<String, String> form)
+            throws IOException {
+        boolean viewing = "GET".equals(exchange.getRequestMethod());
+        if (viewing && "solo".equals(exchange.getRequestURI().getRawQuery()) && alpsSolo.contains(username)) {
+            showAlpsLobby(exchange, 200, rolesSummary(List.of(Role.values())), "");
+            return;
+        }
+        if (form.equals(Map.of("mode", "solo")) && alps.acceptsPlayerCount(1)) {
+            alpsSolo.add(username);
+            redirect(exchange, "/alps?solo");
+            return;
+        }
+        Optional<TeamRegistry.Team> membership;
+        try {
+            membership = teams.forMember(username);
+        } catch (IOException storageFailure) {
+            respond(exchange, 503, "text/plain", "Teams unavailable");
+            return;
+        }
+        if (viewing) {
+            showAlpsLobby(exchange, 200, alpsTeamPanel(membership, username), "");
+            return;
+        }
+        boolean start = form.equals(Map.of("mode", "team"));
+        Role role = Arrays.stream(Role.values()).filter(value -> value.name().equals(form.get("role")))
+                .findFirst().orElse(null);
+        if (!start && (form.size() != 1 || role == null)) {
+            showAlpsLobby(exchange, 400, alpsTeamPanel(membership, username), "Άγνωστη επιλογή.");
+            return;
+        }
+        if (membership.isEmpty()) {
+            showAlpsLobby(exchange, 403, alpsTeamPanel(membership, username),
+                    "Για ομαδική έρευνα χρειάζεται συμμετοχή σε ομάδα.");
+            return;
+        }
+        var team = membership.orElseThrow();
+        if (start && !team.creator().equals(username)) {
+            showAlpsLobby(exchange, 403, teamLobbyPanel(team, username),
+                    "Μόνο ο δημιουργός της ομάδας μπορεί να ξεκινήσει.");
+            return;
+        }
+        AlpsLobby lobby = start ? alpsTeams.get(team.code())
+                : alpsTeams.computeIfAbsent(team.code(), ignored -> new AlpsLobby());
+        boolean accepted = start ? lobby != null && lobby.start(username, alps) : lobby.select(username, role, alps);
+        if (!accepted) {
+            showAlpsLobby(exchange, 409, teamLobbyPanel(team, username),
+                    start ? "Χρειάζονται τουλάχιστον δύο μέλη με επιλεγμένο ρόλο."
+                            : "Ο ρόλος ή η θέση δεν είναι διαθέσιμα.");
+            return;
+        }
+        redirect(exchange, "/alps");
+    }
+
+    private void showAlpsLobby(HttpExchange exchange, int status, String panel, String feedback) throws IOException {
+        renderPage(exchange, "alps.html", status, Map.of(
+                "{{alps-title}}", escapeHtml(alps.title()), "{{panel}}", panel, "{{feedback}}", feedback));
+    }
+
+    private String alpsTeamPanel(Optional<TeamRegistry.Team> membership, String username) {
+        return membership.isPresent() ? teamLobbyPanel(membership.orElseThrow(), username) : """
+                <p>Δημιούργησε ή μπες σε ομάδα για να παίξεις με συμπαίκτες.</p>
+                <a class="secondary-button" href="/teams">Η ομάδα μου</a>
+                """;
+    }
+
+    private String teamLobbyPanel(TeamRegistry.Team team, String username) {
+        AlpsLobby lobby = alpsTeams.get(team.code());
+        String heading = "<h2>" + escapeHtml(team.name()) + "</h2>";
+        if (lobby != null && lobby.started()) {
+            var roles = lobby.rolesFor(username);
+            return heading + (roles.isEmpty() ? "<p>Η έρευνα έχει ήδη ξεκινήσει με άλλα μέλη.</p>" : rolesSummary(roles));
+        }
+        Map<String, Role> choices = lobby == null ? Map.of() : lobby.choices();
+        String buttons = Arrays.stream(Role.values()).map(role -> {
+            String owner = choices.entrySet().stream().filter(entry -> entry.getValue() == role)
+                    .map(Map.Entry::getKey).findFirst().orElse("");
+            boolean owned = owner.equals(username);
+            return """
+                    <button class="alps-role" name="role" value="%s" aria-pressed="%s"%s>
+                      <strong>%s</strong><small>%s</small><span>%s</span>
+                    </button>
+                    """.formatted(role.name(), owned, owner.isEmpty() || owned ? "" : " disabled",
+                    roleName(role), roleDetail(role), owned ? "Ο ρόλος σου" : owner.isEmpty() ? "Διαθέσιμος" : owner);
+        }).collect(Collectors.joining());
+        String start = team.creator().equals(username)
+                ? "<button class=\"return-button\" name=\"mode\" value=\"team\""
+                        + (lobby != null && lobby.canStart(username, alps) ? "" : " disabled") + ">Έναρξη έρευνας</button>"
+                : "<p>Ο δημιουργός της ομάδας ξεκινά την έρευνα.</p>";
+        return heading + "<p>" + choices.size() + " από " + alps.maxPlayers() + " παίκτες έχουν επιλέξει ρόλο.</p>"
+                + "<form method=\"post\" class=\"alps-roles\" aria-label=\"Επιλογή ρόλου\">" + buttons + "</form>"
+                + "<form method=\"post\" class=\"alps-actions\">" + start
+                + "<a class=\"secondary-button\" href=\"/alps\">Ανανέωση ρόλων</a></form>";
+    }
+
+    private static String rolesSummary(List<Role> roles) {
+        return "<h2>Η έρευνα ξεκίνησε</h2><p>Οι αρμοδιότητές σου:</p><ul>"
+                + roles.stream().map(role -> "<li>" + roleName(role) + "</li>").collect(Collectors.joining())
+                + "</ul><p>Η εξερεύνηση των βαγονιών θα προστεθεί στο επόμενο βήμα.</p>";
+    }
+
+    private static String roleName(Role role) {
+        return switch (role) {
+            case DETECTIVE -> "Ντετέκτιβ";
+            case INTERROGATOR -> "Ανακριτής";
+            case ANALYST -> "Αναλυτής";
+            case FORENSICS -> "Αρχειοθέτης";
+        };
+    }
+
+    private static String roleDetail(Role role) {
+        return switch (role) {
+            case DETECTIVE -> "Έγγραφα και ταυτότητα";
+            case INTERROGATOR -> "Ύποπτοι και καταθέσεις";
+            case ANALYST -> "Εξωτερικές πηγές και ψηφιακά αρχεία";
+            case FORENSICS -> "Ευρήματα και χρονολόγιο";
+        };
     }
 
     private synchronized Optional<Integer> savedProgressFindings(String teamCode) throws IOException {
@@ -390,6 +537,10 @@ public final class DemoServer implements AutoCloseable {
     private void leaveTeam(TeamRegistry.Team team, String username) throws IOException {
         boolean lastMember = teams.memberCount(team.code()) <= 1;
         teams.leave(team, username);
+        AlpsLobby lobby = alpsTeams.get(team.code());
+        if (lobby != null && lobby.remove(username)) {
+            alpsTeams.remove(team.code());
+        }
         if (lastMember) {
             evictRoom(team.code());
         } else {
@@ -402,6 +553,7 @@ public final class DemoServer implements AutoCloseable {
 
     private void deleteTeamAndRoom(String teamCode) throws IOException {
         teams.deleteTeam(teamCode);
+        alpsTeams.remove(teamCode);
         evictRoom(teamCode);
     }
 

@@ -182,7 +182,9 @@ h2 { font-size:36px; }
 .account-nav form { margin:0; }
 .account-nav .text-button { min-height:2.75rem; display:inline-flex; align-items:center; }
 .mission-card { display:grid; grid-template-columns:1fr 1fr; border:1px solid var(--line); background:var(--sky); border-radius:4px; overflow:hidden; }
-.mission-card img { width:100%; height:100%; min-height:240px; object-fit:cover; }
+.mission-card + .mission-card { margin-top:1rem; }
+.mission-card img { width:100%; height:auto; aspect-ratio:16 / 9; object-fit:cover; }
+.mission-card .alps-art { object-position:center 76%; }
 .mission-card-content { align-self:center; padding:clamp(20px, 4vw, 48px); }
 .mission-card-content p { margin-top:12px; }
 .mission-players { color:var(--muted); font-size:16px; }
@@ -191,7 +193,6 @@ h2 { font-size:36px; }
 .catalog a:focus-visible, .catalog-back:focus-visible { outline:3px solid var(--brass); outline-offset:4px; }
 @media (max-width:680px) {
   .mission-card { grid-template-columns:1fr; }
-  .mission-card img { min-height:0; height:auto; }
 }
 @media (max-width:950px) { .masthead { left:25px; right:25px; top:25px; } h1 { font-size:30px; } .opening { top:43%; } .opening p { font-size:22px; } .journal { margin:0 25px; gap:16px; } .journal-title { font-size:18px; } .place { font-size:14px; padding:8px; } .place small { font-size:12px; } .lantern-label { display:none; } .room-body { grid-template-columns:200px 1fr; gap:20px; padding:30px 24px; } .console { padding:18px 12px; } }
 @media (max-width:680px) { .edition { display:none; } .opening { top:27%; left:5%; } .opening p { font-size:21px; } .archive { left:6%; top:68%; } .engine { left:36%; top:85%; } .radio { top:56%; } .place { font-size:14px; gap:6px; padding:4px 7px; min-height:44px; line-height:1.2; } .place small { font-size:11px; } .journal { grid-template-columns:1fr 1fr; } .room-body { grid-template-columns:1fr; padding:22px; } .keeper-note { max-width:100%; padding:18px; transform:none; } .keeper-note h3 { margin-bottom:10px; } .keeper-note p { margin-bottom:6px; } .note-signature { margin-top:8px; } .room-footer { flex-wrap:wrap; padding:20px; } .room-heading { padding:22px; } h2 { font-size:26px; } }
@@ -303,3 +304,34 @@ h2 { font-size:36px; }
 #new-shift { justify-self:stretch; margin:0; min-height:3.375rem; font-size:1.125rem; border-radius:0.5rem; white-space:normal; }
 .team-actions { display:flex; flex-wrap:wrap; align-items:center; gap:0.75rem; }
 .team-actions .return-button { text-decoration:none; }
+
+.alps-lobby { max-width:50rem; }
+.alps-header { padding:clamp(1.25rem, 5vw, 2.5rem); margin-block:1rem; min-height:clamp(13rem, 34vw, 18rem);
+  background:linear-gradient(to bottom, #101f29f5, #101f29a6 42%, transparent 76%),
+    var(--sky) url("/alps-train.webp") center 76% / cover no-repeat;
+  border:1px solid var(--line); border-radius:0.75rem; }
+.alps-header h1 { margin-bottom:0.5rem; }
+.alps-header p { color:var(--ink); }
+.alps-solo p, .alps-panel > p { color:var(--muted); }
+.alps-panel > h2 { margin-bottom:0.5rem; }
+.alps-panel > a { display:inline-grid; place-items:center; margin-top:1rem; }
+.alps-panel .alps-roles { grid-template-columns:repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
+.alps-role {
+  display:grid; gap:0.35rem; justify-items:start; width:100%; min-height:6rem; padding:0.85rem;
+  text-align:left; background:#142733; border:1px solid var(--line); border-radius:0.5rem; }
+.alps-role:hover:not(:disabled), .alps-role[aria-pressed="true"] { border-color:var(--brass); background:var(--sea); }
+.alps-role small { color:var(--muted); }
+.alps-role span { color:var(--brass); font-size:0.95rem; overflow-wrap:anywhere; }
+.alps-panel form.alps-actions:not([hidden]) {
+  grid-template-columns:repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  align-items:stretch;
+}
+.alps-actions > p { grid-column:1 / -1; }
+.alps-actions > :is(button, a) {
+  display:grid; place-items:center; justify-self:stretch;
+  min-height:3.25rem; font-size:1.0625rem; white-space:normal;
+}
+.alps-solo { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:0.75rem; }
+.alps-solo form:not([hidden]) { margin:0; }
+.alps-panel .return-button { border-radius:0.5rem; }
+.alps-panel .return-button:disabled { opacity:0.65; }
