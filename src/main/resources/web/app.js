@@ -7,11 +7,9 @@ const reconnect = document.querySelector('#reconnect');
 const roomReconnect = document.querySelector('#room-reconnect');
 const lobby = document.querySelector('#lobby');
 const roomForm = document.querySelector('#room-form');
-const roomInputCode = document.querySelector('#room-input-code');
 const enterRoom = document.querySelector('#enter-room');
 const lobbyFeedback = document.querySelector('#lobby-feedback');
 const roomDetails = document.querySelector('#room-details');
-const roomCode = document.querySelector('#room-code');
 const roomPlayers = document.querySelector('#room-players');
 const missionCompletion = document.querySelector('#mission-completion');
 const completionDate = new Intl.DateTimeFormat('el-GR', { dateStyle: 'medium', timeStyle: 'medium' });
@@ -90,7 +88,6 @@ function render() {
   openArchive.disabled = !online || !state;
   openRadio.disabled = !online || !state;
   if (state) {
-    writeText(roomCode, state.code);
     writeText(roomPlayers, `${state.players.length} από 2 παίκτες · ${state.players.join(' · ')}`);
   }
 
@@ -303,7 +300,7 @@ function showMissingRoom() {
   if (lantern.open) lantern.close();
   if (archive.open) archive.close();
   if (radio.open) radio.close();
-  showConnection(true, lostRoom ? 'Η βάρδια έληξε. Δημιούργησε δωμάτιο ή μπες σε ένα υπάρχον.' : '');
+  showConnection(true, lostRoom ? 'Η βάρδια έληξε. Μπορείς να ξεκινήσεις νέα βάρδια με την ομάδα σου.' : '');
   if (lostRoom) writeText(lobbyFeedback, 'Η προηγούμενη βάρδια έληξε.');
   render();
 }
@@ -514,25 +511,21 @@ async function act(action, button) {
 roomForm.addEventListener('submit', async event => {
   event.preventDefault();
   if (busy) return;
-  const form = new FormData(roomForm);
   busy = true;
   writeText(lobbyFeedback, '');
   render();
   try {
     await pendingRefresh;
-    const response = await postForm('/api/room', form);
+    const response = await postForm('/api/room', { start: 'yes' });
     if (response.ok) {
       acceptState(await response.json());
     } else if (response.status === 401) {
       window.location.assign('/login?next=play');
-    } else if (response.status === 409 && (await response.text()) === 'Already in a room') {
-      await loadState();
     } else {
       const messages = {
-        400: 'Για συμμετοχή, γράψε έναν έγκυρο κωδικό 8 χαρακτήρων.',
-        404: 'Δεν βρέθηκε δωμάτιο με αυτόν τον κωδικό.',
-        409: 'Το δωμάτιο έχει ήδη δύο παίκτες.',
-        503: 'Ο φάρος δεν έχει χώρο για νέο δωμάτιο.',
+        403: 'Δημιούργησε ή μπες σε ομάδα για να παίξεις.',
+        409: 'Η ομάδα σου έχει ήδη δύο παίκτες στον φάρο.',
+        503: 'Ο φάρος δεν είναι διαθέσιμος αυτή τη στιγμή.',
       };
       writeText(lobbyFeedback, messages[response.status] ?? 'Δεν έγινε η σύνδεση. Δοκίμασε ξανά.');
     }
@@ -547,9 +540,6 @@ roomForm.addEventListener('submit', async event => {
   }
 });
 
-roomInputCode.addEventListener('input', () => {
-  enterRoom.textContent = roomInputCode.value ? 'Μπες στο δωμάτιο' : 'Δημιούργησε δωμάτιο';
-});
 controls.forEach(button => button.addEventListener('click', () => act(button.dataset.action, button)));
 reconnect.addEventListener('click', refresh);
 roomReconnect.addEventListener('click', refresh);

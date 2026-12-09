@@ -27,11 +27,10 @@
     </div>
     <section id="lobby" class="lobby" aria-labelledby="lobby-title" hidden>
       <h2 id="lobby-title">Έναρξη βάρδιας</h2>
+      <p class="lobby-team">{{team-name}}</p>
       <form id="room-form">
-        <label for="room-input-code">Κωδικός υπάρχοντος δωματίου <small>(προαιρετικό)</small></label>
-        <input id="room-input-code" name="code" maxlength="8" pattern="[0-9A-Fa-f]{8}" autocapitalize="characters"
-               autocomplete="off" spellcheck="false">
-        <button id="enter-room" class="return-button" type="submit">Δημιούργησε δωμάτιο</button>
+        <button id="enter-room" class="return-button" type="submit">Παίξε με την ομάδα σου</button>
+        <a class="lobby-team-link" href="/teams">Η ομάδα μου</a>
         <p id="lobby-feedback" role="status"></p>
       </form>
     </section>
@@ -45,7 +44,6 @@
   <div class="shift-status">
     <p id="mission-completion" class="mission-completion" role="status"></p>
     <div id="room-details" class="room-details" hidden>
-      <p>Κωδικός δωματίου <strong id="room-code"></strong></p>
       <p id="room-players" role="status"></p>
     </div>
     <p id="connection" class="connection" role="status">Σύνδεση με τον φάρο…</p>

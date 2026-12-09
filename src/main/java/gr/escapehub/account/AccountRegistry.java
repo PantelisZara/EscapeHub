@@ -22,14 +22,14 @@ public final class AccountRegistry {
     public static final int MIN_USERNAME_LENGTH = 3;
     public static final int MAX_USERNAME_LENGTH = 24;
     public static final int MIN_PASSWORD_LENGTH = 8;
-    public static final int MAX_PASSWORD_LENGTH = 128;
+    public static final int MAX_PASSWORD_LENGTH = 32;
 
     private static final Pattern USERNAME = Pattern.compile("[A-Za-z0-9_-]{"
             + MIN_USERNAME_LENGTH + "," + MAX_USERNAME_LENGTH + "}");
     private static final String UNKNOWN_ACCOUNT_HASH = PasswordHasher.hash("unused account password");
     private static final String INSERT_ACCOUNT =
             "INSERT INTO accounts (username, password_hash, created_at) VALUES (?, ?, ?)";
-    private static final int SCHEMA_VERSION = 1;
+    private static final int SCHEMA_VERSION = 3;
     private static final int BUSY_TIMEOUT_MS = 5_000;
 
     private final String databaseUrl;
@@ -107,7 +107,7 @@ public final class AccountRegistry {
         }
     }
 
-    private Connection open() throws SQLException {
+    Connection open() throws SQLException {
         var config = new SQLiteConfig();
         config.setBusyTimeout(BUSY_TIMEOUT_MS);
         config.enforceForeignKeys(true);
@@ -134,6 +134,41 @@ public final class AccountRegistry {
                             )
                             """);
                     importLegacyAccounts(connection, legacyFile);
+                }
+                if (version <= 1) {
+                    statement.executeUpdate("""
+                            CREATE TABLE teams (
+                                code TEXT PRIMARY KEY NOT NULL,
+                                name TEXT NOT NULL,
+                                creator TEXT NOT NULL REFERENCES accounts(username)
+                            )
+                            """);
+                    statement.executeUpdate("""
+                            CREATE TABLE team_members (
+                                team_code TEXT NOT NULL REFERENCES teams(code),
+                                username TEXT COLLATE NOCASE NOT NULL REFERENCES accounts(username),
+                                PRIMARY KEY (team_code, username)
+                            )
+                            """);
+                }
+                if (version == 2) {
+                    // Keep one membership per account in databases from the earlier team preview.
+                    statement.executeUpdate("""
+                            DELETE FROM team_members WHERE rowid NOT IN (
+                                SELECT min(rowid) FROM team_members GROUP BY username
+                            )
+                            """);
+                    statement.executeUpdate("DELETE FROM teams WHERE code NOT IN (SELECT team_code FROM team_members)");
+                    statement.executeUpdate("""
+                            UPDATE teams SET creator = (
+                                SELECT min(username) FROM team_members WHERE team_code = teams.code
+                            ) WHERE NOT EXISTS (
+                                SELECT 1 FROM team_members WHERE team_code = teams.code AND username = teams.creator
+                            )
+                            """);
+                }
+                if (version < SCHEMA_VERSION) {
+                    statement.executeUpdate("CREATE UNIQUE INDEX one_team_per_account ON team_members(username)");
                     statement.executeUpdate("PRAGMA user_version = " + SCHEMA_VERSION);
                 } else if (version != SCHEMA_VERSION) {
                     throw new IOException("Unsupported account database schema version: " + version);

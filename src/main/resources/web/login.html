@@ -20,7 +20,7 @@
                spellcheck="false" maxlength="24" required>
         <label for="login-password">Κωδικός πρόσβασης</label>
         <input id="login-password" name="password" type="password" autocomplete="current-password"
-               maxlength="256" required>
+               maxlength="64" pattern=".{1,32}" title="Έως 32 χαρακτήρες" required>
         <p id="login-feedback" role="alert">{{feedback}}</p>
         <button class="return-button" type="submit">Σύνδεση</button>
       </form>
