@@ -31,9 +31,13 @@
     <section class="team-panel">
       <h2>Η ομάδα σου</h2>
       {{teams}}
+      {{warning}}
       <form method="post" action="/teams" {{show-team}}>
-        <a class="return-button" href="/play">Προς τον φάρο</a>
-        <button class="text-button" name="leave" value="yes">Αποχώρησε από την ομάδα</button>
+        <div class="team-actions">
+          <a class="return-button" href="/play">Προς τον φάρο</a>
+          <button class="secondary-button" name="leave" value="yes">Αποχώρησε από την ομάδα</button>
+          <button class="secondary-button" name="delete" value="yes" {{show-delete}}>Διαγραφή ομάδας</button>
+        </div>
       </form>
     </section>
   </main>

@@ -29,7 +29,7 @@ public final class AccountRegistry {
     private static final String UNKNOWN_ACCOUNT_HASH = PasswordHasher.hash("unused account password");
     private static final String INSERT_ACCOUNT =
             "INSERT INTO accounts (username, password_hash, created_at) VALUES (?, ?, ?)";
-    private static final int SCHEMA_VERSION = 3;
+    private static final int SCHEMA_VERSION = 4;
     private static final int BUSY_TIMEOUT_MS = 5_000;
 
     private final String databaseUrl;
@@ -167,8 +167,28 @@ public final class AccountRegistry {
                             )
                             """);
                 }
-                if (version < SCHEMA_VERSION) {
+                if (version < 3) {
                     statement.executeUpdate("CREATE UNIQUE INDEX one_team_per_account ON team_members(username)");
+                }
+                if (version <= 3) {
+                    statement.executeUpdate("""
+                            CREATE TABLE IF NOT EXISTS team_shifts (
+                                team_code TEXT PRIMARY KEY NOT NULL REFERENCES teams(code) ON DELETE CASCADE,
+                                seat0_username TEXT COLLATE NOCASE REFERENCES accounts(username),
+                                seat1_username TEXT COLLATE NOCASE REFERENCES accounts(username),
+                                signal TEXT NOT NULL,
+                                engine_steps INTEGER NOT NULL,
+                                revision INTEGER NOT NULL,
+                                archive_identified INTEGER NOT NULL,
+                                archive_solved INTEGER NOT NULL,
+                                radio_solved INTEGER NOT NULL,
+                                lantern_confirmed0 INTEGER NOT NULL,
+                                lantern_confirmed1 INTEGER NOT NULL,
+                                elapsed_seconds INTEGER NOT NULL
+                            )
+                            """);
+                }
+                if (version < SCHEMA_VERSION) {
                     statement.executeUpdate("PRAGMA user_version = " + SCHEMA_VERSION);
                 } else if (version != SCHEMA_VERSION) {
                     throw new IOException("Unsupported account database schema version: " + version);

@@ -82,9 +82,43 @@ public final class TeamRegistry {
         }
     }
 
+    public int memberCount(String code) throws IOException {
+        try (var connection = accounts.open();
+             var select = connection.prepareStatement("SELECT count(*) FROM team_members WHERE team_code = ?")) {
+            select.setString(1, code);
+            try (var rows = select.executeQuery()) {
+                rows.next();
+                return rows.getInt(1);
+            }
+        } catch (SQLException failure) {
+            throw new IOException("Team members could not be counted", failure);
+        }
+    }
+
+    public void deleteTeam(String code) throws IOException {
+        try (var connection = accounts.open();
+             var removeMembers = connection.prepareStatement("DELETE FROM team_members WHERE team_code = ?");
+             var removeTeam = connection.prepareStatement("DELETE FROM teams WHERE code = ?")) {
+            connection.setAutoCommit(false);
+            removeMembers.setString(1, code);
+            removeMembers.executeUpdate();
+            removeTeam.setString(1, code);
+            removeTeam.executeUpdate();
+            connection.commit();
+        } catch (SQLException failure) {
+            throw new IOException("Team could not be deleted", failure);
+        }
+    }
+
     public void leave(Team team, String username) throws IOException {
         try (var connection = accounts.open();
              var remove = connection.prepareStatement("DELETE FROM team_members WHERE username = ?");
+             var clearSeat0 = connection.prepareStatement(
+                     "UPDATE team_shifts SET seat0_username = NULL, lantern_confirmed0 = 0"
+                             + " WHERE team_code = ? AND seat0_username = ?");
+             var clearSeat1 = connection.prepareStatement(
+                     "UPDATE team_shifts SET seat1_username = NULL, lantern_confirmed1 = 0"
+                             + " WHERE team_code = ? AND seat1_username = ?");
              var deleteEmpty = connection.prepareStatement("""
                      DELETE FROM teams WHERE code = ?
                      AND NOT EXISTS (SELECT 1 FROM team_members WHERE team_code = teams.code)
@@ -97,6 +131,12 @@ public final class TeamRegistry {
             connection.setAutoCommit(false);
             remove.setString(1, username);
             remove.executeUpdate();
+            clearSeat0.setString(1, team.code());
+            clearSeat0.setString(2, username);
+            clearSeat0.executeUpdate();
+            clearSeat1.setString(1, team.code());
+            clearSeat1.setString(2, username);
+            clearSeat1.executeUpdate();
             deleteEmpty.setString(1, team.code());
             deleteEmpty.executeUpdate();
             transfer.setString(1, team.code());

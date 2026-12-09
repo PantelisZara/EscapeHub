@@ -28,8 +28,10 @@
     <section id="lobby" class="lobby" aria-labelledby="lobby-title" hidden>
       <h2 id="lobby-title">Έναρξη βάρδιας</h2>
       <p class="lobby-team">{{team-name}}</p>
+      <p id="lobby-saved" class="lobby-saved" hidden></p>
       <form id="room-form">
         <button id="enter-room" class="return-button" type="submit">Παίξε με την ομάδα σου</button>
+        <button id="new-shift" class="return-button" type="button" hidden>Νέα βάρδια</button>
         <a class="lobby-team-link" href="/teams">Η ομάδα μου</a>
         <p id="lobby-feedback" role="status"></p>
       </form>
