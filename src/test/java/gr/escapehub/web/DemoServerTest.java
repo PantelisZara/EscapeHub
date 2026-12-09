@@ -570,6 +570,38 @@ class DemoServerTest {
     }
 
     @Test
+    void failedShiftSaveDoesNotAdvanceTheSharedRevision() throws Exception {
+        assertThat(enter(player, "Ana", "").statusCode()).isEqualTo(201);
+        try (HttpClient partner = newPlayer()) {
+            assertThat(enter(partner, "Manos", inviteCode(player)).statusCode()).isEqualTo(200);
+            assertProgress(act(player, "open-valve", 0), 1, false);
+            Path database = temporaryDirectory.resolve("escapehub.db");
+            Path displaced = Files.move(database, temporaryDirectory.resolve("displaced.db"));
+            Files.createDirectory(database);
+            try {
+                var failure = act(player, "prime-pump", 1);
+                assertThat(failure.statusCode()).isEqualTo(503);
+                assertProgress(failure, 1, false);
+                assertThat(get(partner, ENGINE).body()).contains("\"revision\":1", "\"steps\":1");
+            } finally {
+                Files.delete(database);
+                Files.move(displaced, database);
+            }
+
+            var retried = act(player, "prime-pump", 1);
+            assertThat(retried.statusCode()).isEqualTo(200);
+            assertProgress(retried, 2, false);
+            server.close();
+            server = new DemoServer(0, database);
+            server.start();
+            signIn(player, "Ana");
+            var resumed = post(player, ROOM, "start=resume");
+            assertThat(resumed.statusCode()).isEqualTo(201);
+            assertProgress(resumed, 2, false);
+        }
+    }
+
+    @Test
     void reportsStorageFailureAndAllowsLoginAfterRecoveryAndRestart() throws Exception {
         Path database = temporaryDirectory.resolve("escapehub.db");
         String form = "username=Keeper&password=Password123";
