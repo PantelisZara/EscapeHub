@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="el">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{alps-title}} — EscapeHub</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="catalog alps-lobby">
+    <a class="brand catalog-back" href="/">← Αποστολές</a>
+    <header class="alps-header">
+      <h1>{{alps-title}}</h1>
+      <p>Έρευνα σε νυχτερινό τρένο · 1–4 παίκτες</p>
+    </header>
+    <p class="team-feedback" role="alert">{{feedback}}</p>
+    <section class="team-panel alps-panel" aria-label="Ομαδική έρευνα">
+      {{panel}}
+    </section>
+    <section class="team-panel alps-solo">
+      <div>
+        <h2>Ατομική έρευνα</h2>
+        <p>Αναλαμβάνεις και τους τέσσερις ρόλους.</p>
+      </div>
+      <form method="post" action="/alps">
+        <button class="secondary-button" name="mode" value="solo">Παίξε μόνος</button>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

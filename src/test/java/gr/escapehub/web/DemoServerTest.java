@@ -15,6 +15,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -100,6 +101,40 @@ class DemoServerTest {
     }
 
     @Test
+    void protectsAlpsRolesAndRejectsSimultaneousClaimsForTheSameRole() throws Exception {
+        assertThat(get(player, "/alps").headers().firstValue("Location")).contains("/login");
+        signIn(player, "Ana");
+        assertThat(post(player, "/alps", "role=DETECTIVE").statusCode()).isEqualTo(403);
+        assertThat(get(player, "/alps?solo").body()).doesNotContain("Η έρευνα ξεκίνησε");
+        assertThat(post(player, "/alps", "mode=solo").headers().firstValue("Location")).contains("/alps?solo");
+        assertThat(get(player, "/alps?solo").body()).contains(
+                "Η έρευνα ξεκίνησε", "Ντετέκτιβ", "Ανακριτής", "Αναλυτής", "Αρχειοθέτης");
+        assertThat(post(player, "/teams", "name=Watch").statusCode()).isEqualTo(303);
+        assertThat(get(player, "/teams").body()).contains("href=\"/\">Αποστολές</a>");
+        try (HttpClient partner = newPlayer(); HttpClient outsider = newPlayer()) {
+            signIn(partner, "Manos");
+            signIn(outsider, "Other");
+            assertThat(post(partner, "/teams", "code=" + inviteCode(player)).statusCode()).isEqualTo(303);
+            assertThat(get(outsider, "/alps").body()).doesNotContain("Watch");
+            assertThat(get(outsider, "/alps?solo").body()).doesNotContain("Η έρευνα ξεκίνησε");
+            assertThat(post(partner, "/alps", "mode=team").statusCode()).isEqualTo(403);
+            assertThat(post(player, "/alps", "mode=team").statusCode()).isEqualTo(409);
+
+            var claim = formRequest("/alps", "role=DETECTIVE");
+            var first = player.sendAsync(claim, HttpResponse.BodyHandlers.ofString());
+            var second = partner.sendAsync(claim, HttpResponse.BodyHandlers.ofString());
+            int firstStatus = first.get().statusCode();
+            assertThat(List.of(firstStatus, second.get().statusCode())).containsExactlyInAnyOrder(303, 409);
+
+            HttpClient remaining = firstStatus == 409 ? player : partner;
+            assertThat(post(remaining, "/alps", "role=ANALYST").statusCode()).isEqualTo(303);
+            assertThat(post(player, "/alps", "mode=team").statusCode()).isEqualTo(303);
+            assertThat(get(partner, "/alps").body()).contains("Η έρευνα ξεκίνησε");
+            assertThat(post(outsider, "/alps", "mode=team").statusCode()).isEqualTo(403);
+        }
+    }
+
+    @Test
     void catalogLinksToTheProtectedMissionAndBack() throws Exception {
         String catalog = get(player, "/").body();
         assertThat(catalog).contains("href=\"/play\"");
@@ -126,11 +161,14 @@ class DemoServerTest {
 
     @Test
     void illustrationAndFontsAreServedAsUnmodifiedBinaryFiles() throws Exception {
-        for (String path : List.of("/lighthouse.png", "/fonts/GFSDidot-Regular.ttf", "/fonts/GFSNeohellenic.ttf")) {
+        var assets = Map.of("/lighthouse.png", "image/png", "/alps-train.webp", "image/webp",
+                "/fonts/GFSDidot-Regular.ttf", "font/ttf", "/fonts/GFSNeohellenic.ttf", "font/ttf");
+        for (var asset : assets.entrySet()) {
+            String path = asset.getKey();
             var response = player.send(HttpRequest.newBuilder(URI.create(server.url() + path)).GET().build(),
                     HttpResponse.BodyHandlers.ofByteArray());
             assertThat(response.statusCode()).isEqualTo(200);
-            assertThat(response.headers().firstValue("Content-Type").orElseThrow()).isEqualTo(path.endsWith(".png") ? "image/png" : "font/ttf");
+            assertThat(response.headers().firstValue("Content-Type")).contains(asset.getValue());
             try (var source = DemoServer.class.getResourceAsStream("/web" + path)) {
                 assertThat(response.body()).containsExactly(source.readAllBytes());
             }

@@ -15,3 +15,14 @@ Persist progress by stable mission ID and run ID, scoped to the authorized team 
 Use path IDs from the definition as progress keys. Keep mutable progress and revisions separate from
 the definition. This issue does not change the SQLite schema or define serialization for existing runs.
 Confirm the stored state and migration format with the owner of #18 before implementing persistence.
+
+## Alpine lobby
+
+`/alps` uses the `elvetikes-alpeis` definition. Solo runs are scoped to the signed-in account.
+Team runs are scoped to the existing team. Each participant selects one role, then the team creator
+starts with two to four participants. The server distributes remaining roles at start and freezes
+the assignments for that run. Leaving the team clears that member's selection and returns the
+participants to the lobby if a run had started.
+
+The lobby state lives in memory. Carriage exploration and saved progress for this mission will be
+added subsequently. The Lighthouse continues to use its existing route and storage.

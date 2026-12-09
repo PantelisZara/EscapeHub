@@ -23,7 +23,7 @@
     <button class="place archive" id="open-archive" disabled><span class="pin"></span><span>Φυλάκιο<small id="archive-label">Ερεύνησε</small></span></button>
     <button class="place engine" id="open-engine" disabled><span class="pin"></span><span>Μηχανοστάσιο<small id="engine-label">Ερεύνησε</small></span></button>
     <button class="place radio" id="open-radio" disabled><span class="pin"></span><span>Ασύρματος<small id="radio-label">Ερεύνησε</small></span></button>
-    <button class="place lantern" id="open-lantern" disabled><span class="pin"></span><span>Φανάρι<small id="lantern-label">Κλειδωμένο</small></span></button>
+    <button class="place lantern" id="open-lantern" disabled><span class="pin"></span><span>Φάρος<small id="lantern-label">Κλειδωμένο</small></span></button>
     </div>
     <section id="lobby" class="lobby" aria-labelledby="lobby-title" hidden>
       <h2 id="lobby-title">Έναρξη βάρδιας</h2>
@@ -39,7 +39,7 @@
   </section>
   <footer class="journal" aria-label="Ευρήματα αποστολής">
     <div class="journal-title"><span>Κοινό σημειωματάριο</span><small id="progress">0 από 3 ευρήματα</small></div>
-    <div class="finding empty" id="location-finding"><span class="evidence-symbol">◈</span><span>Ρύθμιση φαναριού<small id="location-value">Δεν βρέθηκε ακόμη</small></span></div>
+    <div class="finding empty" id="location-finding"><span class="evidence-symbol">◈</span><span>Ρύθμιση φάρου<small id="location-value">Δεν βρέθηκε ακόμη</small></span></div>
     <div class="finding empty" id="power-finding"><span class="evidence-symbol">ϟ</span><span>Τροφοδοσία<small id="power-value">Δεν βρέθηκε ακόμη</small></span></div>
     <div class="finding empty" id="message-finding"><span class="evidence-symbol">≈</span><span>Μήνυμα<small id="message-value">Δεν βρέθηκε ακόμη</small></span></div>
   </footer>
@@ -55,7 +55,7 @@
 </main>
 <dialog id="lantern-dialog" aria-labelledby="lantern-title">
   <div class="room-heading">
-    <h2 id="lantern-title">Φανάρι</h2>
+    <h2 id="lantern-title">Φάρος</h2>
     <button id="close-lantern" class="close-button" aria-label="Επιστροφή στον φάρο">✕</button>
   </div>
   <div class="room-body">
@@ -67,7 +67,7 @@
     </aside>
     <form id="lantern-form" class="console lantern-form">
       <fieldset id="lantern-controls" disabled>
-        <label for="final-location">Ρύθμιση φαναριού</label>
+        <label for="final-location">Ρύθμιση φάρου</label>
         <input id="final-location" name="setting" inputmode="numeric" maxlength="1" pattern="[1-8]" autocomplete="off" required>
         <label for="final-power">Τροφοδοσία (V)</label>
         <input id="final-power" name="power" inputmode="numeric" maxlength="5" autocomplete="off" required>

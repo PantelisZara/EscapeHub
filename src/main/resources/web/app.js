@@ -193,7 +193,7 @@ function renderLantern() {
   writeText(document.querySelector('#lantern-location'), state?.setting ? `Θέση ${state.setting}` : '');
   writeText(document.querySelector('#lantern-power'), state?.power ? `${state.power} V` : '');
   writeText(document.querySelector('#lantern-message'), state?.message ?? '');
-  writeText(document.querySelector('#lantern-feedback'), !online ? 'Χάθηκε η σύνδεση με το φανάρι.'
+  writeText(document.querySelector('#lantern-feedback'), !online ? 'Χάθηκε η σύνδεση με τον φάρο.'
     : lit ? 'Ο φάρος άναψε! Το σήμα μεταδόθηκε.'
     : confirmed ? 'Η επιβεβαίωσή σου καταγράφηκε. Περιμένεις τον συμπαίκτη σου.'
     : lanternError === 429 ? retryMessage
@@ -229,7 +229,7 @@ function renderArchive() {
   archiveAnswer.inputMode = researcher ? 'text' : 'numeric';
   archiveAnswer.pattern = researcher ? '[Qq][1-9][0-9]{0,15}' : '[1-8]';
   archiveAnswer.maxLength = researcher ? 17 : 1;
-  writeText(document.querySelector('#archive-answer-label'), researcher ? 'Αναγνωριστικό Wikidata (Q…)' : 'Θέση φαναριού (1–8)');
+  writeText(document.querySelector('#archive-answer-label'), researcher ? 'Αναγνωριστικό Wikidata (Q…)' : 'Θέση του φάρου (1–8)');
   submitMarker.disabled = archiveAnswer.disabled || !archiveAnswer.value.trim();
   writeText(submitMarker, researcher ? 'Άνοιξε το δελτίο' : 'Καταχώρισε τη ρύθμιση');
   archiveSearch.hidden = !researcher || identified;
@@ -239,7 +239,7 @@ function renderArchive() {
   writeText(document.querySelector('#archive-role'), researcher ? 'Αρχείο καταγραφών' : 'Βιβλίο βάρδιας');
   writeText(document.querySelector('#archive-instructions'), researcher
     ? 'Ο συμπαίκτης σου έχει τον τίτλο της εγγραφής και το χρονικό παράθυρο που σας ενδιαφέρει.'
-    : archiveClue?.window ? `Το σήμα χάθηκε στη δυνατότερη ριπή μεταξύ ${archiveClue.window}. Η διεύθυνση του ανέμου την ίδια ώρα ορίζει τη θέση του φαναριού.` : '');
+    : archiveClue?.window ? `Το σήμα χάθηκε στη δυνατότερη ριπή μεταξύ ${archiveClue.window}. Η διεύθυνση του ανέμου την ίδια ώρα ορίζει τη θέση του φάρου.` : '');
   writeText(document.querySelector('#archive-title-clue'), archiveClue?.title ?? '');
   writeText(document.querySelector('#archive-window'), !researcher && archiveClue?.date
     ? `Βάρδια · ${archiveClue.date.split('-').reverse().join('/')}` : '');

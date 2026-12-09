@@ -37,7 +37,7 @@ class MissionDefinitionTest {
                 getClass().getResourceAsStream("/missions/catalog.properties")), StandardCharsets.UTF_8)) {
             var definitions = MissionDefinition.loadCatalog(source);
             var lighthouse = definitions.get("lighthouse");
-            var train = definitions.get("last-station");
+            var train = definitions.get("elvetikes-alpeis");
 
             assertThat(lighthouse.acceptsPlayerCount(1)).isFalse();
             assertThat(lighthouse.acceptsPlayerCount(2)).isTrue();
