@@ -723,4 +723,98 @@ class DemoServerTest {
         }
         assertProgress(get(player, ENGINE), 0, false);
     }
+
+    @Test
+    void resumesSavedProgressAfterRestartWithSameSeatsAndOnlyForTheSameTeam() throws Exception {
+        assertThat(enter(player, "Ana", "").statusCode()).isEqualTo(201);
+        String code = inviteCode(player);
+        String signal;
+        try (HttpClient partner = newPlayer()) {
+            assertThat(enter(partner, "Manos", code).statusCode()).isEqualTo(200);
+            signal = radioSignal(player);
+            assertProgress(act(player, "open-valve", 0), 1, false);
+            assertProgress(act(player, "prime-pump", 1), 2, false);
+            assertThat(post(player, "/api/radio", "signal=" + signal).statusCode()).isEqualTo(200);
+            assertThat(post(partner, "/api/archive", "record=Q60750512").statusCode()).isEqualTo(200);
+        }
+
+        server.close();
+        server = new DemoServer(0, temporaryDirectory.resolve("escapehub.db"));
+        server.start();
+
+        try (HttpClient partner = newPlayer(); HttpClient outsider = newPlayer()) {
+            signIn(player, "Ana");
+            signIn(partner, "Manos");
+            assertThat(enter(outsider, "Other", "").statusCode()).isEqualTo(201);
+
+            assertThat(get(player, "/").body()).contains("Συνέχεια βάρδιας", "1 από 3 ευρήματα");
+            assertThat(get(outsider, "/").body()).contains("Άνοιξε την αποστολή").doesNotContain("Συνέχεια βάρδιας");
+            assertThat(get(player, ROOM).body())
+                    .contains("\"isHost\":true", "\"roomActive\":false", "\"hasSavedProgress\":true", "\"savedFindings\":1");
+            assertThat(get(partner, ROOM).body())
+                    .contains("\"isHost\":false", "\"roomActive\":false", "\"hasSavedProgress\":true");
+
+            assertThat(post(partner, ROOM, "start=resume").statusCode()).isEqualTo(403);
+            assertThat(post(player, ROOM, "start=yes").statusCode()).isEqualTo(409);
+
+            var resumedHost = post(player, ROOM, "start=resume");
+            assertThat(resumedHost.statusCode()).isEqualTo(201);
+            assertThat(resumedHost.body()).contains("\"seat\":0", "\"steps\":2", "\"message\":\"" + signal + "\"");
+
+            var joinedPartner = post(partner, ROOM, "start=yes");
+            assertThat(joinedPartner.statusCode()).isEqualTo(200);
+            assertThat(joinedPartner.body()).contains("\"seat\":1", "\"steps\":2", "\"message\":\"" + signal + "\"");
+            assertThat(get(partner, "/api/archive").body()).contains("\"identified\":true", "\"hour\":17");
+
+            assertProgress(act(player, "start-generator", 2), 3, false);
+            assertProgress(act(player, "close-breaker", 3), 4, true);
+            assertThat(post(player, "/api/archive", "setting=3").statusCode()).isEqualTo(200);
+            String answer = "setting=3&power=240&message=" + signal;
+            assertThat(post(player, LANTERN, answer).statusCode()).isEqualTo(200);
+            var lit = post(partner, LANTERN, answer);
+            assertThat(lit.statusCode()).isEqualTo(200);
+            assertThat(lit.body()).contains("\"lanternLit\":true");
+        }
+
+        server.close();
+        server = new DemoServer(0, temporaryDirectory.resolve("escapehub.db"));
+        server.start();
+        signIn(player, "Ana");
+        assertThat(get(player, ROOM).body()).contains("\"hasSavedProgress\":false");
+        assertThat(post(player, ROOM, "start=yes").statusCode()).isEqualTo(201);
+    }
+
+    @Test
+    void hostCanDiscardSavedProgressAndWarnsBeforeDeletingATeamWithProgress() throws Exception {
+        assertThat(enter(player, "Ana", "").statusCode()).isEqualTo(201);
+        String code = inviteCode(player);
+        try (HttpClient partner = newPlayer()) {
+            assertThat(enter(partner, "Manos", code).statusCode()).isEqualTo(200);
+            solvePath(player, partner, "engine");
+        }
+
+        server.close();
+        server = new DemoServer(0, temporaryDirectory.resolve("escapehub.db"));
+        server.start();
+        signIn(player, "Ana");
+
+        var fresh = post(player, ROOM, "start=new");
+        assertThat(fresh.statusCode()).isEqualTo(201);
+        assertProgress(fresh, 0, false);
+
+        try (HttpClient partner = newPlayer()) {
+            signIn(partner, "Manos");
+            assertThat(post(partner, ROOM, "start=yes").statusCode()).isEqualTo(200);
+            assertProgress(act(player, "open-valve", 0), 1, false);
+        }
+
+        var warning = post(player, "/teams", "delete=yes");
+        assertThat(warning.statusCode()).isEqualTo(200);
+        assertThat(warning.body()).contains("Επιβεβαίωση διαγραφής", "Ακύρωση");
+        assertThat(get(player, ROOM).body()).contains("\"inTeam\":true");
+
+        assertThat(post(player, "/teams", "delete=confirm").statusCode()).isEqualTo(303);
+        assertThat(get(player, ROOM).body()).contains("\"inTeam\":false");
+        assertThat(get(player, ENGINE).statusCode()).isEqualTo(401);
+    }
 }

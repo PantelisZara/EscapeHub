@@ -8,6 +8,8 @@ const roomReconnect = document.querySelector('#room-reconnect');
 const lobby = document.querySelector('#lobby');
 const roomForm = document.querySelector('#room-form');
 const enterRoom = document.querySelector('#enter-room');
+const lobbySaved = document.querySelector('#lobby-saved');
+const newShift = document.querySelector('#new-shift');
 const lobbyFeedback = document.querySelector('#lobby-feedback');
 const roomDetails = document.querySelector('#room-details');
 const roomPlayers = document.querySelector('#room-players');
@@ -44,6 +46,7 @@ let archiveError = 0;
 let lanternError = 0;
 let radioState = null;
 let radioError = 0;
+let lobbyState = null;
 let checked = false;
 let online = false;
 let busy = false;
@@ -84,6 +87,40 @@ function render() {
   lobby.hidden = !checked || !!state;
   roomDetails.hidden = !state;
   enterRoom.disabled = busy;
+  newShift.disabled = busy;
+  if (!state && checked && lobbyState) {
+    if (!lobbyState.inTeam) {
+      lobbySaved.hidden = true;
+      enterRoom.hidden = true;
+      newShift.hidden = true;
+      writeText(lobbyFeedback, 'Δημιούργησε ή μπες σε ομάδα για να παίξεις.');
+    } else if (!lobbyState.roomActive && !lobbyState.isHost) {
+      enterRoom.hidden = true;
+      newShift.hidden = true;
+      lobbySaved.hidden = !lobbyState.hasSavedProgress;
+      if (lobbyState.hasSavedProgress) {
+        writeText(lobbySaved, `Αποθηκευμένη πρόοδος: ${lobbyState.savedFindings} από 3 ευρήματα`);
+        writeText(lobbyFeedback, 'Περιμένεις τον δημιουργό της ομάδας να συνεχίσει τη βάρδια.');
+      } else {
+        writeText(lobbyFeedback, 'Περιμένεις τον δημιουργό της ομάδας να ξεκινήσει τη βάρδια.');
+      }
+    } else if (!lobbyState.roomActive && lobbyState.isHost && lobbyState.hasSavedProgress) {
+      lobbySaved.hidden = false;
+      writeText(lobbySaved, `Αποθηκευμένη πρόοδος: ${lobbyState.savedFindings} από 3 ευρήματα`);
+      enterRoom.hidden = false;
+      writeText(enterRoom, 'Συνέχεια βάρδιας');
+      newShift.hidden = false;
+      if (!lobbyFeedback.textContent.startsWith('Δεν ')) writeText(lobbyFeedback, '');
+    } else {
+      lobbySaved.hidden = true;
+      newShift.hidden = true;
+      enterRoom.hidden = false;
+      writeText(enterRoom, lobbyState.roomActive ? 'Μπες στη βάρδια' : 'Παίξε με την ομάδα σου');
+      if (!lobbyFeedback.textContent.startsWith('Δεν ') && !lobbyFeedback.textContent.startsWith('Η ')) {
+        writeText(lobbyFeedback, '');
+      }
+    }
+  }
   openRoom.disabled = !online || !state;
   openArchive.disabled = !online || !state;
   openRadio.disabled = !online || !state;
@@ -315,7 +352,7 @@ function acceptState(next, action, status = 200) {
   const changed = !online || state?.revision !== next.revision;
   state = next;
   checked = true;
-  showConnection(true, 'Η κοινή πρόοδος κρατιέται όσο ο φάρος είναι ανοιχτός.');
+  showConnection(true, 'Η κοινή πρόοδος της ομάδας αποθηκεύεται αυτόματα.');
   if (changed || action) {
     writeText(feedback, state.solved ? `Η γεννήτρια ζωντάνεψε. Βρήκατε τη ρύθμιση των ${state.power} V.`
       : status === 409 ? 'Η πρόοδος άλλαξε. Έλεγξε τις ενδείξεις και δοκίμασε ξανά.'
@@ -337,11 +374,24 @@ function postForm(path, form) {
   });
 }
 
+async function loadLobbyStatus() {
+  try {
+    const response = await fetch('/api/room', { signal: AbortSignal.timeout(6000) });
+    if (response.ok) {
+      lobbyState = await response.json();
+      render();
+    }
+  } catch {
+    // Ignore transient lobby polling errors.
+  }
+}
+
 async function loadState() {
   try {
     const response = await fetch(enginePath, { signal: AbortSignal.timeout(6000) });
     if (response.status === 401) {
       showMissingRoom();
+      await loadLobbyStatus();
       return;
     }
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -508,26 +558,26 @@ async function act(action, button) {
   }
 }
 
-roomForm.addEventListener('submit', async event => {
-  event.preventDefault();
+async function submitRoom(startMode) {
   if (busy) return;
   busy = true;
   writeText(lobbyFeedback, '');
   render();
   try {
     await pendingRefresh;
-    const response = await postForm('/api/room', { start: 'yes' });
+    const response = await postForm('/api/room', { start: startMode });
     if (response.ok) {
       acceptState(await response.json());
     } else if (response.status === 401) {
       window.location.assign('/login?next=play');
     } else {
       const messages = {
-        403: 'Δημιούργησε ή μπες σε ομάδα για να παίξεις.',
-        409: 'Η ομάδα σου έχει ήδη δύο παίκτες στον φάρο.',
+        403: 'Μόνο ο δημιουργός της ομάδας μπορεί να ξεκινήσει ή να συνεχίσει τη βάρδια.',
+        409: 'Η βάρδια δεν είναι διαθέσιμη για αυτήν την επιλογή.',
         503: 'Ο φάρος δεν είναι διαθέσιμος αυτή τη στιγμή.',
       };
       writeText(lobbyFeedback, messages[response.status] ?? 'Δεν έγινε η σύνδεση. Δοκίμασε ξανά.');
+      await loadLobbyStatus();
     }
   } catch {
     // The room may have been created before the connection dropped.
@@ -538,15 +588,25 @@ roomForm.addEventListener('submit', async event => {
     render();
     if (state) openRoom.focus();
   }
+}
+
+roomForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const mode = lobbyState?.isHost && !lobbyState?.roomActive && lobbyState?.hasSavedProgress ? 'resume' : 'yes';
+  await submitRoom(mode);
 });
+
+newShift.addEventListener('click', () => submitRoom('new'));
 
 controls.forEach(button => button.addEventListener('click', () => act(button.dataset.action, button)));
 reconnect.addEventListener('click', refresh);
 roomReconnect.addEventListener('click', refresh);
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && state) refresh();
+  else if (!document.hidden && !state) loadLobbyStatus();
 });
 setInterval(() => {
   if (!document.hidden && state) refresh();
+  else if (!document.hidden && !state && checked) loadLobbyStatus();
 }, 1500);
 refresh();

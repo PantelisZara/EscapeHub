@@ -293,3 +293,13 @@ h2 { font-size:36px; }
 .team-panel code { color:var(--brass); user-select:all; }
 .team-feedback { color:#ffd2c3; }
 .team-feedback:empty { display:none; }
+.team-warning { margin-top:1rem; padding:0.9rem 1rem; border:1px solid #d9826c; border-radius:0.5rem; background:#2b1e24; color:#ffd2c3; }
+.team-warning form { display:flex; flex-wrap:wrap; align-items:center; gap:0.75rem 1.25rem; margin-top:0.75rem; }
+.lobby-saved { margin:0 0 0.75rem; color:var(--brass); font-size:0.95rem; }
+.secondary-button { border:1px solid var(--line); border-radius:0.5rem; background:#142733; color:var(--ink); padding:0.625rem 0.875rem; font-size:14px; min-height:44px; text-align:center; text-decoration:none; }
+.secondary-button:hover:not(:disabled) { background:var(--sky); border-color:var(--muted); }
+.danger-button { border-color:#d9826c; color:#ffd2c3; }
+.danger-button:hover:not(:disabled) { background:#3a232a; border-color:#f09c87; }
+#new-shift { justify-self:stretch; margin:0; min-height:3.375rem; font-size:1.125rem; border-radius:0.5rem; white-space:normal; }
+.team-actions { display:flex; flex-wrap:wrap; align-items:center; gap:0.75rem; }
+.team-actions .return-button { text-decoration:none; }
