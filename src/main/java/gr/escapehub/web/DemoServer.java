@@ -7,10 +7,13 @@ import gr.escapehub.account.AccountRegistry;
 import gr.escapehub.account.ShiftStore;
 import gr.escapehub.account.TeamRegistry;
 import gr.escapehub.mission.ArchivePuzzle;
+import gr.escapehub.mission.MissionDefinition;
+import gr.escapehub.mission.MissionDefinition.PuzzleType;
 import gr.escapehub.mission.MissionProgress;
 import gr.escapehub.mission.RadioPuzzle;
 import gr.escapehub.mission.SequentialPuzzle;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
@@ -35,7 +38,6 @@ import java.util.stream.Collectors;
 
 public final class DemoServer implements AutoCloseable {
     private static final int MAX_ROOMS = 64;
-    private static final int MAX_PLAYERS = 2;
     private static final Duration LOGIN_LIFETIME = Duration.ofHours(8);
     private static final int LOGIN_ATTEMPTS_PER_MINUTE = 30;
     private static final String LOGIN_COOKIE = "escapehub-account";
@@ -56,6 +58,7 @@ public final class DemoServer implements AutoCloseable {
             "/fonts/GFSNeohellenic.ttf", "fonts/GFSNeohellenic.ttf");
     private final HttpServer server;
     private final ArchiveWeather weather;
+    private final MissionDefinition lighthouse;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final SecureRandom random = new SecureRandom();
     private final Map<String, Room> rooms = new HashMap<>();
@@ -76,6 +79,7 @@ public final class DemoServer implements AutoCloseable {
 
     private DemoServer(String bindAddress, int port, ArchiveWeather weather, Path databaseFile, Path legacyFile)
             throws IOException {
+        lighthouse = loadLighthouse();
         accounts = new AccountRegistry(databaseFile, legacyFile);
         teams = new TeamRegistry(accounts);
         shifts = new ShiftStore(accounts);
@@ -83,6 +87,27 @@ public final class DemoServer implements AutoCloseable {
         server = HttpServer.create(new InetSocketAddress(bindAddress, port), 0);
         server.setExecutor(executor);
         server.createContext("/", this::handle);
+    }
+
+    private static MissionDefinition loadLighthouse() throws IOException {
+        try (var source = DemoServer.class.getResourceAsStream("/missions/catalog.properties")) {
+            if (source == null) {
+                throw new IOException("Missing mission catalog");
+            }
+            var definition = MissionDefinition.loadCatalog(
+                    new InputStreamReader(source, StandardCharsets.UTF_8)).get("lighthouse");
+            // Lighthouse handlers assign clues to two fixed seats and support these three paths.
+            if (definition == null || definition.minPlayers() != 2 || definition.maxPlayers() != 2
+                    || !Set.copyOf(definition.paths()).equals(Set.of(
+                            new MissionDefinition.Path("archive", PuzzleType.ARCHIVE),
+                            new MissionDefinition.Path("engine-room", PuzzleType.SEQUENTIAL),
+                            new MissionDefinition.Path("radio", PuzzleType.RADIO)))) {
+                throw new IOException("Invalid lighthouse definition");
+            }
+            return definition;
+        } catch (IllegalArgumentException invalid) {
+            throw new IOException("Invalid mission catalog", invalid);
+        }
     }
 
     public void start() {
@@ -262,6 +287,7 @@ public final class DemoServer implements AutoCloseable {
         }
         renderPage(exchange, "catalog.html", 200, Map.of(
                 "{{account-nav}}", navigation,
+                "{{lighthouse-title}}", escapeHtml(lighthouse.title()),
                 "{{mission-progress}}", progressNote,
                 "{{mission-action}}", actionLabel));
     }
@@ -366,7 +392,6 @@ public final class DemoServer implements AutoCloseable {
         teams.leave(team, username);
         if (lastMember) {
             evictRoom(team.code());
-            shifts.delete(team.code());
         } else {
             RoomSeat seat = seatsByUsername.remove(username);
             if (seat != null) {
@@ -376,9 +401,8 @@ public final class DemoServer implements AutoCloseable {
     }
 
     private void deleteTeamAndRoom(String teamCode) throws IOException {
-        evictRoom(teamCode);
-        shifts.delete(teamCode);
         teams.deleteTeam(teamCode);
+        evictRoom(teamCode);
     }
 
     private void evictRoom(String teamCode) {
@@ -647,15 +671,15 @@ public final class DemoServer implements AutoCloseable {
                 }
                 if ("new".equals(startMode)) {
                     shifts.delete(teamCode);
-                    room = new Room(teamCode, newSignal(), weather, shifts);
+                    room = new Room(lighthouse, teamCode, newSignal(), weather, shifts, 0L);
                 } else {
-                    room = Room.fromSaved(saved.orElseThrow(), weather, shifts);
+                    room = Room.fromSaved(lighthouse, saved.orElseThrow(), weather, shifts);
                 }
             } else {
                 if ("resume".equals(startMode)) {
                     return new Entry(409, null, "No saved progress to resume", -1);
                 }
-                room = new Room(teamCode, newSignal(), weather, shifts);
+                room = new Room(lighthouse, teamCode, newSignal(), weather, shifts, 0L);
             }
             rooms.put(teamCode, room);
         }
@@ -875,11 +899,11 @@ public final class DemoServer implements AutoCloseable {
     private static final class Room {
         private final String teamCode;
         private final ShiftStore shifts;
-        private final String[] activePlayers = new String[MAX_PLAYERS];
-        private final String[] reservedSeats = new String[MAX_PLAYERS];
-        private final MissionProgress progress = new MissionProgress(List.of("archive", "engine-room", "radio"));
-        private final SequentialPuzzle puzzle = new SequentialPuzzle(
-                progress, "engine-room", MECHANISMS, "power:" + GENERATOR_POWER);
+        private final MissionDefinition definition;
+        private final String[] activePlayers;
+        private final String[] reservedSeats;
+        private final MissionProgress progress;
+        private final SequentialPuzzle puzzle;
         private final ArchivePuzzle archive;
         private final ArchiveWeather weather;
         private final RadioPuzzle radio;
@@ -890,15 +914,16 @@ public final class DemoServer implements AutoCloseable {
         private boolean archiveIdentified;
         private final Map<String, Instant> retryAfter = new HashMap<>();
         private final Map<String, Integer> failedAttempts = new HashMap<>();
-        private final boolean[] lanternConfirmed = new boolean[MAX_PLAYERS];
+        private final boolean[] lanternConfirmed = new boolean[2];
         private Completion completion;
 
-        Room(String teamCode, String signal, ArchiveWeather weather, ShiftStore shifts) {
-            this(teamCode, signal, weather, shifts, 0L);
-        }
-
-        private Room(String teamCode, String signal, ArchiveWeather weather, ShiftStore shifts,
-                long baseElapsedSeconds) {
+        private Room(MissionDefinition definition, String teamCode, String signal, ArchiveWeather weather,
+                ShiftStore shifts, long baseElapsedSeconds) {
+            this.definition = definition;
+            activePlayers = new String[definition.maxPlayers()];
+            reservedSeats = new String[definition.maxPlayers()];
+            progress = new MissionProgress(definition.paths().stream().map(MissionDefinition.Path::id).toList());
+            puzzle = new SequentialPuzzle(progress, "engine-room", MECHANISMS, "power:" + GENERATOR_POWER);
             this.teamCode = teamCode;
             this.weather = weather;
             this.shifts = shifts;
@@ -908,8 +933,9 @@ public final class DemoServer implements AutoCloseable {
             radio = new RadioPuzzle(progress, signal);
         }
 
-        static Room fromSaved(ShiftStore.SavedShift saved, ArchiveWeather weather, ShiftStore shifts) {
-            Room room = new Room(saved.teamCode(), saved.signal(), weather, shifts, saved.elapsedSeconds());
+        static Room fromSaved(MissionDefinition definition, ShiftStore.SavedShift saved, ArchiveWeather weather,
+                ShiftStore shifts) {
+            Room room = new Room(definition, saved.teamCode(), saved.signal(), weather, shifts, saved.elapsedSeconds());
             room.reservedSeats[0] = saved.seat0Username();
             room.reservedSeats[1] = saved.seat1Username();
             for (int step = 0; step < saved.engineSteps() && step < MECHANISMS.size(); step++) {
@@ -929,19 +955,19 @@ public final class DemoServer implements AutoCloseable {
         }
 
         synchronized int addPlayer(String name) throws IOException {
-            for (int i = 0; i < MAX_PLAYERS; i++) {
+            for (int i = 0; i < definition.maxPlayers(); i++) {
                 if (name.equalsIgnoreCase(activePlayers[i])) {
                     return i;
                 }
             }
-            for (int i = 0; i < MAX_PLAYERS; i++) {
+            for (int i = 0; i < definition.maxPlayers(); i++) {
                 if (activePlayers[i] == null && name.equalsIgnoreCase(reservedSeats[i])) {
                     activePlayers[i] = name;
                     persist();
                     return i;
                 }
             }
-            for (int i = 0; i < MAX_PLAYERS; i++) {
+            for (int i = 0; i < definition.maxPlayers(); i++) {
                 if (activePlayers[i] == null && reservedSeats[i] == null) {
                     activePlayers[i] = name;
                     reservedSeats[i] = name;
@@ -954,13 +980,14 @@ public final class DemoServer implements AutoCloseable {
 
         synchronized void removePlayer(String name) throws IOException {
             boolean changed = false;
-            for (int i = 0; i < MAX_PLAYERS; i++) {
+            for (int i = 0; i < definition.maxPlayers(); i++) {
                 if (name.equalsIgnoreCase(activePlayers[i])) {
                     activePlayers[i] = null;
                     changed = true;
                 }
                 if (name.equalsIgnoreCase(reservedSeats[i])) {
                     reservedSeats[i] = null;
+                    lanternConfirmed[i] = false;
                     changed = true;
                 }
             }
@@ -970,7 +997,7 @@ public final class DemoServer implements AutoCloseable {
         }
 
         private List<String> presentPlayers() {
-            List<String> present = new ArrayList<>(MAX_PLAYERS);
+            List<String> present = new ArrayList<>(definition.maxPlayers());
             for (String player : activePlayers) {
                 if (player != null) {
                     present.add(player);
@@ -1016,7 +1043,7 @@ public final class DemoServer implements AutoCloseable {
         }
 
         synchronized ActionResult confirmSignal(int seat, String signal) throws IOException {
-            if (seat != 0 || presentPlayers().size() < MAX_PLAYERS) {
+            if (seat != 0 || !definition.acceptsPlayerCount(presentPlayers().size())) {
                 return new ActionResult(409, radioSnapshot(seat));
             }
             if (waiting("radio")) {
@@ -1030,7 +1057,7 @@ public final class DemoServer implements AutoCloseable {
         }
 
         synchronized ActionResult confirmArchive(int seat, String record, String setting) throws IOException {
-            if (presentPlayers().size() < MAX_PLAYERS || (!record.isEmpty() && seat != 1)
+            if (!definition.acceptsPlayerCount(presentPlayers().size()) || (!record.isEmpty() && seat != 1)
                     || (!setting.isEmpty() && (seat != 0 || !archiveIdentified))) {
                 return new ActionResult(409, snapshot(seat));
             }
@@ -1067,6 +1094,9 @@ public final class DemoServer implements AutoCloseable {
         }
 
         synchronized ActionResult lightLantern(int seat, Map<String, String> findings) throws IOException {
+            if (!definition.acceptsPlayerCount(presentPlayers().size())) {
+                return new ActionResult(409, snapshot(seat));
+            }
             if (lanternConfirmed[seat]) {
                 return new ActionResult(200, snapshot(seat));
             }
@@ -1096,13 +1126,13 @@ public final class DemoServer implements AutoCloseable {
                     .collect(Collectors.joining(" / ")) : null;
             String key = seat == 1 ? MORSE_DIGITS.stream().map(Room::quote).collect(Collectors.joining(",")) : "";
             return "{\"signal\":" + quote(signal) + ",\"key\":[" + key + "]"
-                    + ",\"ready\":" + (presentPlayers().size() == MAX_PLAYERS)
+                    + ",\"ready\":" + definition.acceptsPlayerCount(presentPlayers().size())
                     + ",\"message\":" + quote(radio.message()) + "}";
         }
 
         synchronized ActionResult act(int seat, String action, long expectedRevision) throws IOException {
             // A delayed click must not overwrite progress made by another request.
-            if (seat != 0 || presentPlayers().size() < MAX_PLAYERS || revision != expectedRevision) {
+            if (seat != 0 || !definition.acceptsPlayerCount(presentPlayers().size()) || revision != expectedRevision) {
                 return new ActionResult(409, snapshot(seat));
             }
             if (waiting("engine")) {

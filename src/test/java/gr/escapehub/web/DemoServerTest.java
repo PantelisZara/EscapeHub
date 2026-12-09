@@ -366,6 +366,26 @@ class DemoServerTest {
         }
     }
 
+    @Test
+    void replacingAPlayerRequiresTheirOwnLanternConfirmation() throws Exception {
+        enter(player, "Ana", "");
+        String code = inviteCode(player);
+        try (HttpClient partner = newPlayer(); HttpClient replacement = newPlayer()) {
+            enter(partner, "Manos", code);
+            String answer = "setting=3&power=240&message=" + radioSignal(player);
+            for (String path : List.of("archive", "engine", "radio")) {
+                solvePath(player, partner, path);
+            }
+            assertThat(post(partner, LANTERN, answer).statusCode()).isEqualTo(200);
+            assertThat(post(partner, "/teams", "leave=yes").statusCode()).isEqualTo(303);
+
+            assertThat(post(player, LANTERN, answer).statusCode()).isEqualTo(409);
+            assertThat(enter(replacement, "Dana", code).statusCode()).isEqualTo(200);
+            assertThat(post(player, LANTERN, answer).body()).contains("\"lanternLit\":false");
+            assertThat(post(replacement, LANTERN, answer).body()).contains("\"lanternLit\":true");
+        }
+    }
+
     private void solvePath(HttpClient first, HttpClient partner, String path) throws Exception {
         switch (path) {
             case "archive" -> {

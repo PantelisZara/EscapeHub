@@ -114,9 +114,11 @@ public final class TeamRegistry {
         try (var connection = accounts.open();
              var remove = connection.prepareStatement("DELETE FROM team_members WHERE username = ?");
              var clearSeat0 = connection.prepareStatement(
-                     "UPDATE team_shifts SET seat0_username = NULL WHERE team_code = ? AND seat0_username = ?");
+                     "UPDATE team_shifts SET seat0_username = NULL, lantern_confirmed0 = 0"
+                             + " WHERE team_code = ? AND seat0_username = ?");
              var clearSeat1 = connection.prepareStatement(
-                     "UPDATE team_shifts SET seat1_username = NULL WHERE team_code = ? AND seat1_username = ?");
+                     "UPDATE team_shifts SET seat1_username = NULL, lantern_confirmed1 = 0"
+                             + " WHERE team_code = ? AND seat1_username = ?");
              var deleteEmpty = connection.prepareStatement("""
                      DELETE FROM teams WHERE code = ?
                      AND NOT EXISTS (SELECT 1 FROM team_members WHERE team_code = teams.code)
