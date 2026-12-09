@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="el">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ομάδα — EscapeHub</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="catalog teams-page">
+    <a class="brand catalog-back" href="/">← Αποστολές</a>
+    <h1>Ομάδα</h1>
+    <p class="team-feedback" role="alert">{{feedback}}</p>
+    <section class="team-panel" {{show-forms}}>
+      <h2>Δημιούργησε ομάδα</h2>
+      <form method="post" action="/teams">
+        <label for="team-name">Όνομα ομάδας</label>
+        <input id="team-name" name="name" maxlength="40" required>
+        <button class="return-button" type="submit">Δημιούργησε ομάδα</button>
+      </form>
+    </section>
+    <section class="team-panel" {{show-forms}}>
+      <h2>Μπες σε ομάδα</h2>
+      <form method="post" action="/teams">
+        <label for="team-code">Κωδικός πρόσκλησης</label>
+        <input id="team-code" name="code" maxlength="12" pattern="[0-9A-Fa-f]{12}"
+               autocapitalize="characters" autocomplete="off" spellcheck="false" required>
+        <button class="return-button" type="submit">Μπες σε ομάδα</button>
+      </form>
+    </section>
+    <section class="team-panel">
+      <h2>Η ομάδα σου</h2>
+      {{teams}}
+      <form method="post" action="/teams" {{show-team}}>
+        <a class="return-button" href="/play">Προς τον φάρο</a>
+        <button class="text-button" name="leave" value="yes">Αποχώρησε από την ομάδα</button>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

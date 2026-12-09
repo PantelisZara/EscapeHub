@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.DriverManager;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -170,6 +171,24 @@ class AccountRegistryTest {
         AccountRegistry recovered = new AccountRegistry(database);
         assertThat(recovered.count()).isEqualTo(1);
         assertThat(recovered.authenticate("Keeper", "LegacyPassword123")).isPresent();
+    }
+
+    @Test
+    void upgradesAnExistingAccountDatabaseAndPreservesLogin() throws Exception {
+        Account existing = registry.register("Keeper", "Password123").account();
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + file);
+             var statement = connection.createStatement()) {
+            statement.executeUpdate("DROP TABLE team_members");
+            statement.executeUpdate("DROP TABLE teams");
+            statement.executeUpdate("PRAGMA user_version = 1");
+        }
+
+        AccountRegistry upgraded = new AccountRegistry(file);
+        TeamRegistry teams = new TeamRegistry(upgraded);
+        teams.create("North", "Keeper");
+
+        assertThat(upgraded.authenticate("Keeper", "Password123")).contains(existing);
+        assertThat(teams.forMember("Keeper")).map(TeamRegistry.Team::name).contains("North");
     }
 
     @Test

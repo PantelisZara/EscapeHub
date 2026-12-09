@@ -6,8 +6,8 @@ const registrationFeedback = document.querySelector('#registration-feedback');
 registrationForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   const passwordLength = Array.from(registrationPassword.value).length;
-  if (passwordLength < 8 || passwordLength > 128) {
-    registrationFeedback.textContent = 'Ο κωδικός πρόσβασης πρέπει να έχει 8–128 χαρακτήρες.';
+  if (passwordLength < 8 || passwordLength > 32) {
+    registrationFeedback.textContent = 'Ο κωδικός πρόσβασης πρέπει να έχει 8–32 χαρακτήρες.';
     registrationPassword.focus();
     return;
   }
@@ -22,8 +22,7 @@ registrationForm.addEventListener('submit', async (event) => {
       body,
     });
     if (response.status === 201) {
-      registrationForm.reset();
-      registrationFeedback.textContent = 'Ο λογαριασμός δημιουργήθηκε.';
+      window.location.assign(window.location.search === '?next=play' ? '/play' : '/');
     } else if (response.status === 409) {
       registrationFeedback.textContent = 'Αυτό το όνομα χρήστη χρησιμοποιείται ήδη.';
       registrationForm.elements.username.focus();

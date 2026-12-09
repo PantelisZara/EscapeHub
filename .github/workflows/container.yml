@@ -81,7 +81,9 @@ jobs:
             grep -Fq "Έκδοση ${BUILD_TAG#v} ·" "$RUNNER_TEMP/escapehub.html"
           fi
           curl --fail --silent --show-error --max-time 5 --header "Origin: $origin" \
-            --cookie "$RUNNER_TEMP/escapehub.cookies" --data 'code=' "$origin/api/room" \
+            --cookie "$RUNNER_TEMP/escapehub.cookies" --data 'name=Container+Watch' "$origin/teams" --output /dev/null
+          curl --fail --silent --show-error --max-time 5 --header "Origin: $origin" \
+            --cookie "$RUNNER_TEMP/escapehub.cookies" --data 'start=yes' "$origin/api/room" \
             | grep -F '"players":["Container_check"]'
 
       - name: Export verified image

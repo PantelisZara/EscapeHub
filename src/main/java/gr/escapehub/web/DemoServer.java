@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import gr.escapehub.account.Account;
 import gr.escapehub.account.AccountRegistry;
+import gr.escapehub.account.TeamRegistry;
 import gr.escapehub.mission.ArchivePuzzle;
 import gr.escapehub.mission.MissionProgress;
 import gr.escapehub.mission.RadioPuzzle;
@@ -20,7 +21,6 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -40,8 +40,6 @@ public final class DemoServer implements AutoCloseable {
     private static final String LOGIN_COOKIE = "escapehub-account";
     private static final String LOGIN_FOR_MISSION = "/login?next=play";
     private static final int MAX_FORM_BYTES = 512;
-    // A 128-character password may use 12 encoded bytes per code point, plus the username and field names.
-    private static final int MAX_ACCOUNT_FORM_BYTES = 2_048;
     private static final String GENERATOR_POWER = "240";
     private static final List<String> MECHANISMS = List.of("open-valve", "prime-pump", "start-generator", "close-breaker");
     private static final Set<String> ENGINE_CONTROLS = Set.of(
@@ -64,6 +62,7 @@ public final class DemoServer implements AutoCloseable {
     private final Map<String, LoginSession> loginSessions = new HashMap<>();
     private final Map<InetAddress, LoginWindow> loginWindows = new HashMap<>();
     private final AccountRegistry accounts;
+    private final TeamRegistry teams;
 
     public DemoServer(int port) throws IOException {
         this("127.0.0.1", port, ArchiveWeather.snapshot(), databaseFile(), legacyAccountFile());
@@ -76,6 +75,7 @@ public final class DemoServer implements AutoCloseable {
     private DemoServer(String bindAddress, int port, ArchiveWeather weather, Path databaseFile, Path legacyFile)
             throws IOException {
         accounts = new AccountRegistry(databaseFile, legacyFile);
+        teams = new TeamRegistry(accounts);
         this.weather = weather;
         server = HttpServer.create(new InetSocketAddress(bindAddress, port), 0);
         server.setExecutor(executor);
@@ -128,6 +128,8 @@ public final class DemoServer implements AutoCloseable {
                 login(exchange, method);
             } else if (path.equals("/logout")) {
                 logout(exchange, method);
+            } else if (path.equals("/teams")) {
+                teamsPage(exchange, method);
             } else if (path.equals("/api/room")) {
                 enterRoom(exchange, method);
             } else if (path.equals("/api/accounts")) {
@@ -145,8 +147,22 @@ public final class DemoServer implements AutoCloseable {
                     methodNotAllowed(exchange, "GET");
                     return;
                 }
-                if (path.equals("/play") && signedInUsername(exchange) == null) {
-                    redirect(exchange, LOGIN_FOR_MISSION);
+                if (path.equals("/play")) {
+                    String username = signedInUsername(exchange);
+                    if (username == null) {
+                        redirect(exchange, LOGIN_FOR_MISSION);
+                        return;
+                    }
+                    String teamName;
+                    try {
+                        teamName = teams.forMember(username).map(TeamRegistry.Team::name)
+                                .orElse("Δεν ανήκεις ακόμη σε ομάδα");
+                    } catch (IOException storageFailure) {
+                        respond(exchange, 503, "text/plain", "Teams unavailable");
+                        return;
+                    }
+                    renderPage(exchange, "index.html", 200, Map.of(
+                            "{{team-name}}", escapeHtml(teamName)));
                     return;
                 }
                 if (path.equals("/")) {
@@ -183,7 +199,7 @@ public final class DemoServer implements AutoCloseable {
             methodNotAllowed(exchange, "POST");
             return;
         }
-        Map<String, String> form = readForm(exchange, MAX_ACCOUNT_FORM_BYTES);
+        Map<String, String> form = readForm(exchange);
         if (form == null) {
             return;
         }
@@ -206,6 +222,7 @@ public final class DemoServer implements AutoCloseable {
             }
             return;
         }
+        signIn(exchange, result.account().username());
         respond(exchange, 201, "application/json", "{\"username\":" + Room.quote(result.account().username()) + "}");
     }
 
@@ -218,11 +235,87 @@ public final class DemoServer implements AutoCloseable {
                   """
                 : """
                   <span>%s</span>
+                  <a class="text-button" href="/teams">Ομάδα</a>
                   <form action="/logout" method="post">
                     <button class="text-button" name="confirm" value="yes">Αποσύνδεση</button>
                   </form>
                   """.formatted(username);
         renderPage(exchange, "catalog.html", 200, Map.of("{{account-nav}}", navigation));
+    }
+
+    private synchronized void teamsPage(HttpExchange exchange, String method) throws IOException {
+        String username = signedInUsername(exchange);
+        if (username == null) {
+            redirect(exchange, "/login");
+            return;
+        }
+        try {
+            if (method.equals("GET")) {
+                showTeams(exchange, username, 200, "");
+            } else if (method.equals("POST")) {
+                var form = readForm(exchange);
+                if (form == null) {
+                    return;
+                }
+                var membership = teams.forMember(username);
+                if (form.equals(Map.of("leave", "yes"))) {
+                    if (membership.isPresent()) {
+                        var team = membership.orElseThrow();
+                        teams.leave(team, username);
+                        RoomSeat seat = seatsByUsername.get(username);
+                        if (seat != null) {
+                            rooms.remove(team.code());
+                            seatsByUsername.values().removeIf(other -> other.room() == seat.room());
+                        }
+                    }
+                } else if (membership.isPresent()) {
+                    if (!Set.of("code").equals(form.keySet())
+                            || !membership.orElseThrow().code().equalsIgnoreCase(form.get("code").strip())) {
+                        showTeams(exchange, username, 409, "Αποχώρησε από την ομάδα σου για να αλλάξεις ομάδα.");
+                        return;
+                    }
+                } else if (form.keySet().equals(Set.of("code"))) {
+                    String code = form.get("code").strip().toUpperCase(Locale.ROOT);
+                    if (!code.matches("[0-9A-F]{12}")) {
+                        showTeams(exchange, username, 400, "Γράψε τον κωδικό πρόσκλησης των 12 χαρακτήρων.");
+                        return;
+                    }
+                    if (!teams.join(code, username)) {
+                        showTeams(exchange, username, 404, "Δεν βρέθηκε ομάδα με αυτόν τον κωδικό.");
+                        return;
+                    }
+                } else {
+                    String name = form.getOrDefault("name", "").strip();
+                    if (!form.keySet().equals(Set.of("name")) || name.isEmpty() || name.length() > 40
+                            || name.codePoints().anyMatch(Character::isISOControl)) {
+                        showTeams(exchange, username, 400, "Γράψε όνομα ομάδας έως 40 χαρακτήρες.");
+                        return;
+                    }
+                    teams.create(name, username);
+                }
+                redirect(exchange, "/teams");
+            } else {
+                methodNotAllowed(exchange, "GET, POST");
+            }
+        } catch (IOException storageFailure) {
+            respond(exchange, 503, "text/plain", "Teams unavailable");
+        }
+    }
+
+    private void showTeams(HttpExchange exchange, String username, int status, String feedback) throws IOException {
+        var membership = teams.forMember(username);
+        String list = membership
+                .map(team -> "<p><strong>" + escapeHtml(team.name()) + "</strong> · "
+                        + (team.creator().equals(username) ? "Δημιουργός · Κωδικός: <code>" + team.code() + "</code>"
+                        : "Μέλος · Δημιουργός: " + team.creator()) + "</p>")
+                .orElse("<p>Δεν ανήκεις ακόμη σε ομάδα.</p>");
+        renderPage(exchange, "teams.html", status, Map.of("{{teams}}", list, "{{feedback}}", feedback,
+                "{{show-team}}", membership.isEmpty() ? "hidden" : "",
+                "{{show-forms}}", membership.isPresent() ? "hidden" : ""));
+    }
+
+    private static String escapeHtml(String text) {
+        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
     private void login(HttpExchange exchange, String method) throws IOException {
@@ -240,7 +333,7 @@ public final class DemoServer implements AutoCloseable {
             return;
         }
 
-        Map<String, String> form = readForm(exchange, MAX_ACCOUNT_FORM_BYTES);
+        Map<String, String> form = readForm(exchange);
         if (form == null) {
             return;
         }
@@ -266,8 +359,7 @@ public final class DemoServer implements AutoCloseable {
             loginPage(exchange, 401, mission, "Το όνομα χρήστη ή ο κωδικός πρόσβασης είναι λανθασμένα.");
             return;
         }
-        String id = startLoginSession(cookieId(exchange), account.orElseThrow().username());
-        setLoginCookie(exchange, id, LOGIN_LIFETIME.toSeconds());
+        signIn(exchange, account.orElseThrow().username());
         redirect(exchange, mission ? "/play" : "/");
     }
 
@@ -300,6 +392,11 @@ public final class DemoServer implements AutoCloseable {
         }
         loginWindows.put(peer, new LoginWindow(window.expiresAt(), window.attempts() + 1));
         return true;
+    }
+
+    private void signIn(HttpExchange exchange, String username) {
+        String id = startLoginSession(cookieId(exchange), username);
+        setLoginCookie(exchange, id, LOGIN_LIFETIME.toSeconds());
     }
 
     private synchronized String startLoginSession(String oldId, String username) {
@@ -377,13 +474,18 @@ public final class DemoServer implements AutoCloseable {
         if (form == null) {
             return;
         }
-        String code = form.getOrDefault("code", "").strip().toUpperCase(Locale.ROOT);
-        if (!form.keySet().equals(Set.of("code")) || !code.matches("(?:[0-9A-F]{8})?")) {
-            respond(exchange, 400, "text/plain", "Invalid room code");
+        if (!form.equals(Map.of("start", "yes"))) {
+            respond(exchange, 400, "text/plain", "Invalid mission request");
             return;
         }
 
-        Entry entry = joinRoom(username, code);
+        Entry entry;
+        try {
+            entry = joinRoom(username);
+        } catch (IOException storageFailure) {
+            respond(exchange, 503, "text/plain", "Teams unavailable");
+            return;
+        }
         if (entry.room() == null) {
             respond(exchange, entry.status(), "text/plain", entry.message());
             return;
@@ -391,38 +493,32 @@ public final class DemoServer implements AutoCloseable {
         respond(exchange, entry.status(), "application/json", entry.room().snapshot(entry.seat()));
     }
 
-    private synchronized Entry joinRoom(String username, String code) {
+    private synchronized Entry joinRoom(String username) throws IOException {
+        var team = teams.forMember(username);
+        if (team.isEmpty()) {
+            return new Entry(403, null, "Join a team before playing", -1);
+        }
         RoomSeat existing = seatsByUsername.get(username);
         if (existing != null) {
-            if (!code.isEmpty() && !existing.room().code.equals(code)) {
-                return new Entry(409, null, "Already in a room", -1);
-            }
             return new Entry(200, existing.room(), null, existing.seat());
         }
 
-        Room room;
-        if (code.isEmpty()) {
+        String teamCode = team.orElseThrow().code();
+        Room room = rooms.get(teamCode);
+        boolean created = room == null;
+        if (created) {
             if (rooms.size() >= MAX_ROOMS) {
                 return new Entry(503, null, "Demo full; restart the server", -1);
             }
-            String newCode = HexFormat.of().withUpperCase().toHexDigits(random.nextInt());
-            while (rooms.containsKey(newCode)) {
-                newCode = HexFormat.of().withUpperCase().toHexDigits(random.nextInt());
-            }
-            room = new Room(newCode, newSignal(), weather);
-            rooms.put(newCode, room);
-        } else {
-            room = rooms.get(code);
-            if (room == null) {
-                return new Entry(404, null, "Room not found", -1);
-            }
+            room = new Room(newSignal(), weather);
+            rooms.put(teamCode, room);
         }
         int seat = room.addPlayer(username);
         if (seat < 0) {
             return new Entry(409, null, "Room full", -1);
         }
         seatsByUsername.put(username, new RoomSeat(room, seat));
-        return new Entry(code.isEmpty() ? 201 : 200, room, null, seat);
+        return new Entry(created ? 201 : 200, room, null, seat);
     }
 
     private String newSignal() {
@@ -622,7 +718,6 @@ public final class DemoServer implements AutoCloseable {
     private record Completion(Instant completedAt, long durationSeconds) { }
 
     private static final class Room {
-        private final String code;
         private final List<String> players = new ArrayList<>(MAX_PLAYERS);
         private final MissionProgress progress = new MissionProgress(List.of("archive", "engine-room", "radio"));
         private final SequentialPuzzle puzzle = new SequentialPuzzle(
@@ -639,8 +734,7 @@ public final class DemoServer implements AutoCloseable {
         private final boolean[] lanternConfirmed = new boolean[MAX_PLAYERS];
         private Completion completion;
 
-        Room(String code, String signal, ArchiveWeather weather) {
-            this.code = code;
+        Room(String signal, ArchiveWeather weather) {
             this.weather = weather;
             lanternSetting = weather.setting();
             archive = new ArchivePuzzle(progress, lanternSetting);
@@ -771,11 +865,11 @@ public final class DemoServer implements AutoCloseable {
                     "{\"completedAt\":%s,\"durationSeconds\":%d}",
                     quote(completion.completedAt().toString()), completion.durationSeconds());
             return String.format(Locale.ROOT,
-                    "{\"code\":\"%s\",\"players\":[%s],\"seat\":%d,\"revision\":%d,\"steps\":%d,\"solved\":%s,"
+                    "{\"players\":[%s],\"seat\":%d,\"revision\":%d,\"steps\":%d,\"solved\":%s,"
                             + "\"power\":%s,\"message\":%s,\"setting\":%s,"
                             + "\"lanternReady\":%s,\"lanternLit\":%s,\"lanternConfirmed\":%s,"
                             + "\"partnerLanternConfirmed\":%s,\"completion\":%s,\"manual\":%s}",
-                    code, names, seat, revision, puzzle.completedSteps(), solved, solved ? GENERATOR_POWER : "null",
+                    names, seat, revision, puzzle.completedSteps(), solved, solved ? GENERATOR_POWER : "null",
                     quote(radio.message()), quote(archive.solved() ? lanternSetting : null),
                     progress.finalPuzzleAvailable(), completion != null, lanternConfirmed[seat],
                     lanternConfirmed[1 - seat], completed, quote(seat == 1
