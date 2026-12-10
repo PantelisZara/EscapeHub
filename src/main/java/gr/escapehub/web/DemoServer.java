@@ -53,13 +53,14 @@ public final class DemoServer implements AutoCloseable {
     private static final List<String> MORSE_DIGITS = List.of(
             "−−−−−", "·−−−−", "··−−−", "···−−", "····−",
             "·····", "−····", "−−···", "−−−··", "−−−−·");
-    private static final Map<String, String> ASSETS = Map.of(
-            "/", "catalog.html", "/play", "index.html", "/style.css", "style.css", "/app.js", "app.js",
-            "/register", "register.html", "/register.js", "register.js",
-            "/lighthouse.png", "lighthouse.png",
-            "/alps-train.webp", "alps-train.webp",
-            "/fonts/GFSDidot-Regular.ttf", "fonts/GFSDidot-Regular.ttf",
-            "/fonts/GFSNeohellenic.ttf", "fonts/GFSNeohellenic.ttf");
+    private static final Map<String, String> ASSETS = Map.ofEntries(
+            Map.entry("/", "catalog.html"), Map.entry("/play", "index.html"),
+            Map.entry("/style.css", "style.css"), Map.entry("/app.js", "app.js"),
+            Map.entry("/register", "register.html"), Map.entry("/register.js", "register.js"),
+            Map.entry("/lighthouse.png", "lighthouse.png"), Map.entry("/alps-train.webp", "alps-train.webp"),
+            Map.entry("/alps-train.mp4", "alps-train.mp4"), Map.entry("/alps-train.js", "alps-train.js"),
+            Map.entry("/fonts/GFSDidot-Regular.ttf", "fonts/GFSDidot-Regular.ttf"),
+            Map.entry("/fonts/GFSNeohellenic.ttf", "fonts/GFSNeohellenic.ttf"));
     private final HttpServer server;
     private final ArchiveWeather weather;
     private final MissionDefinition lighthouse;
@@ -213,9 +214,10 @@ public final class DemoServer implements AutoCloseable {
                 }
                 String type = switch (path) {
                     case "/style.css" -> "text/css";
-                    case "/app.js", "/register.js" -> "text/javascript";
+                    case "/app.js", "/register.js", "/alps-train.js" -> "text/javascript";
                     case "/lighthouse.png" -> "image/png";
                     case "/alps-train.webp" -> "image/webp";
+                    case "/alps-train.mp4" -> "video/mp4";
                     case "/fonts/GFSDidot-Regular.ttf", "/fonts/GFSNeohellenic.ttf" -> "font/ttf";
                     default -> "text/html";
                 };
@@ -325,7 +327,7 @@ public final class DemoServer implements AutoCloseable {
             throws IOException {
         boolean viewing = "GET".equals(exchange.getRequestMethod());
         if (viewing && "solo".equals(exchange.getRequestURI().getRawQuery()) && alpsSolo.contains(username)) {
-            showAlpsLobby(exchange, 200, rolesSummary(List.of(Role.values())), "");
+            showAlpsTrain(exchange, List.of(Role.values()));
             return;
         }
         if (form.equals(Map.of("mode", "solo")) && alps.acceptsPlayerCount(1)) {
@@ -341,6 +343,12 @@ public final class DemoServer implements AutoCloseable {
             return;
         }
         if (viewing) {
+            var lobby = membership.map(team -> alpsTeams.get(team.code()));
+            var roles = lobby.map(teamLobby -> teamLobby.rolesFor(username)).orElse(List.of());
+            if (!roles.isEmpty()) {
+                showAlpsTrain(exchange, roles);
+                return;
+            }
             showAlpsLobby(exchange, 200, alpsTeamPanel(membership, username), "");
             return;
         }
@@ -390,8 +398,9 @@ public final class DemoServer implements AutoCloseable {
         AlpsLobby lobby = alpsTeams.get(team.code());
         String heading = "<h2>" + escapeHtml(team.name()) + "</h2>";
         if (lobby != null && lobby.started()) {
-            var roles = lobby.rolesFor(username);
-            return heading + (roles.isEmpty() ? "<p>Η έρευνα έχει ήδη ξεκινήσει με άλλα μέλη.</p>" : rolesSummary(roles));
+            return heading + (lobby.rolesFor(username).isEmpty()
+                    ? "<p>Η έρευνα έχει ήδη ξεκινήσει με άλλα μέλη.</p>"
+                    : "<a class=\"secondary-button\" href=\"/alps\">Συνέχεια στην έρευνα</a>");
         }
         Map<String, Role> choices = lobby == null ? Map.of() : lobby.choices();
         String buttons = Arrays.stream(Role.values()).map(role -> {
@@ -415,10 +424,10 @@ public final class DemoServer implements AutoCloseable {
                 + "<a class=\"secondary-button\" href=\"/alps\">Ανανέωση ρόλων</a></form>";
     }
 
-    private static String rolesSummary(List<Role> roles) {
-        return "<h2>Η έρευνα ξεκίνησε</h2><p>Οι αρμοδιότητές σου:</p><ul>"
-                + roles.stream().map(role -> "<li>" + roleName(role) + "</li>").collect(Collectors.joining())
-                + "</ul><p>Η εξερεύνηση των βαγονιών θα προστεθεί στο επόμενο βήμα.</p>";
+    private void showAlpsTrain(HttpExchange exchange, List<Role> roles) throws IOException {
+        renderPage(exchange, "alps-train.html", 200, Map.of(
+                "{{alps-title}}", escapeHtml(alps.title()),
+                "{{roles}}", roles.stream().map(DemoServer::roleName).collect(Collectors.joining(" · "))));
     }
 
     private static String roleName(Role role) {

@@ -105,10 +105,11 @@ class DemoServerTest {
         assertThat(get(player, "/alps").headers().firstValue("Location")).contains("/login");
         signIn(player, "Ana");
         assertThat(post(player, "/alps", "role=DETECTIVE").statusCode()).isEqualTo(403);
-        assertThat(get(player, "/alps?solo").body()).doesNotContain("Η έρευνα ξεκίνησε");
+        assertThat(get(player, "/alps?solo").body()).doesNotContain("Η έρευνα ξεκίνησε", "train-carriages");
         assertThat(post(player, "/alps", "mode=solo").headers().firstValue("Location")).contains("/alps?solo");
         assertThat(get(player, "/alps?solo").body()).contains(
-                "Η έρευνα ξεκίνησε", "Ντετέκτιβ", "Ανακριτής", "Αναλυτής", "Αρχειοθέτης");
+                "Η έρευνα ξεκίνησε", "Ντετέκτιβ", "Ανακριτής", "Αναλυτής", "Αρχειοθέτης",
+                "train-carriages", "/alps-train.mp4");
         assertThat(post(player, "/teams", "name=Watch").statusCode()).isEqualTo(303);
         assertThat(get(player, "/teams").body()).contains("href=\"/\">Αποστολές</a>");
         try (HttpClient partner = newPlayer(); HttpClient outsider = newPlayer()) {
@@ -129,7 +130,7 @@ class DemoServerTest {
             HttpClient remaining = firstStatus == 409 ? player : partner;
             assertThat(post(remaining, "/alps", "role=ANALYST").statusCode()).isEqualTo(303);
             assertThat(post(player, "/alps", "mode=team").statusCode()).isEqualTo(303);
-            assertThat(get(partner, "/alps").body()).contains("Η έρευνα ξεκίνησε");
+            assertThat(get(partner, "/alps").body()).contains("Η έρευνα ξεκίνησε", "train-carriages");
             assertThat(post(outsider, "/alps", "mode=team").statusCode()).isEqualTo(403);
         }
     }
@@ -160,9 +161,10 @@ class DemoServerTest {
     }
 
     @Test
-    void illustrationAndFontsAreServedAsUnmodifiedBinaryFiles() throws Exception {
+    void mediaAndFontsAreServedAsUnmodifiedBinaryFiles() throws Exception {
         var assets = Map.of("/lighthouse.png", "image/png", "/alps-train.webp", "image/webp",
-                "/fonts/GFSDidot-Regular.ttf", "font/ttf", "/fonts/GFSNeohellenic.ttf", "font/ttf");
+                "/alps-train.mp4", "video/mp4", "/fonts/GFSDidot-Regular.ttf", "font/ttf",
+                "/fonts/GFSNeohellenic.ttf", "font/ttf");
         for (var asset : assets.entrySet()) {
             String path = asset.getKey();
             var response = player.send(HttpRequest.newBuilder(URI.create(server.url() + path)).GET().build(),

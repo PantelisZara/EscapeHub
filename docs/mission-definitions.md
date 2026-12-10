@@ -24,5 +24,10 @@ starts with two to four participants. The server distributes remaining roles at 
 the assignments for that run. Leaving the team clears that member's selection and returns the
 participants to the lobby if a run had started.
 
-The lobby state lives in memory. Carriage exploration and saved progress for this mission will be
-added subsequently. The Lighthouse continues to use its existing route and storage.
+The lobby state lives in memory. After starting, players can select four carriages. Their panels
+describe the investigation areas. Puzzles and saved progress for this mission follow separately.
+The Lighthouse continues to use its existing route and storage.
+
+The full-window scene uses a silent MP4 and a WebP poster as fallback. The carriage outlines
+are traced in the 960 × 720 video coordinate space. Keep the train in the same position if
+replacing the clip or update the SVG paths. Narrow screens can pan horizontally across the scene.
