@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="el">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{alps-title}} — EscapeHub</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/alps-train.js"></script>
+</head>
+<body>
+  <main class="train-explore">
+    <div class="train-scene">
+      <div class="train-frame">
+        <video id="train-video" muted playsinline loop preload="none" poster="/alps-train.webp"
+               data-src="/alps-train.mp4" aria-hidden="true"></video>
+        <svg class="train-carriages" viewBox="0 0 960 720" role="group" aria-label="Επιλογή βαγονιού">
+          <a href="#train-belongings" role="button" aria-controls="train-belongings" aria-pressed="false"
+             aria-label="Αντικείμενα επιβάτη">
+            <title>Αντικείμενα επιβάτη</title>
+            <path d="M0 510H51L54 507H94L98 510H123V567H109L106 572H63L60 567H0Z"/>
+          </a>
+          <a href="#train-suspects" role="button" aria-controls="train-suspects" aria-pressed="false" aria-label="Ύποπτοι">
+            <title>Ύποπτοι</title>
+            <path d="M133 510H158L162 507H199L203 510H285L289 507H326L330 510H357V566H340L336 572H319L316 566H176L172 572H155L151 566H133Z"/>
+          </a>
+          <a href="#train-luggage" role="button" aria-controls="train-luggage" aria-pressed="false"
+             aria-label="Βαγόνι αποσκευών">
+            <title>Βαγόνι αποσκευών</title>
+            <path d="M367 510H391L395 507H433L437 510H518L522 507H560L564 510H591V566H574L570 572H552L548 566H411L407 572H389L385 566H367Z"/>
+          </a>
+          <a href="#train-records" role="button" aria-controls="train-records" aria-pressed="false" aria-label="Βαγόνι ελέγχου">
+            <title>Βαγόνι ελέγχου</title>
+            <path d="M600 510H626L630 507H667L671 510H750L754 507H792L797 510H817C837 511 851 524 864 541L872 553Q878 566 865 567H849L845 572H826L822 567H645L641 572H624L620 567H600Z"/>
+          </a>
+        </svg>
+      </div>
+    </div>
+    <header class="train-header">
+      <a class="brand catalog-back" href="/">← Αποστολές</a>
+      <h1>{{alps-title}}</h1>
+      <p>Η έρευνα ξεκίνησε. Ρόλοι: {{roles}}</p>
+    </header>
+    <footer class="train-details">
+      <div id="train-investigation" aria-live="polite">
+        <p id="train-hint">Επίλεξε ένα βαγόνι πάνω στο τρένο.<span class="train-swipe"> Σύρε οριζόντια για τα υπόλοιπα.</span></p>
+        <section id="train-belongings" hidden><h2>Αντικείμενα επιβάτη</h2><p>Προσωπικά αντικείμενα και έγγραφα του επιβάτη.</p></section>
+        <section id="train-suspects" hidden><h2>Ύποπτοι</h2><p>Καταθέσεις επιβατών και ελεγκτή.</p></section>
+        <section id="train-luggage" hidden><h2>Βαγόνι αποσκευών</h2><p>Η κλειδωμένη αποσκευή και το περιεχόμενό της.</p></section>
+        <section id="train-records" hidden><h2>Βαγόνι ελέγχου</h2><p>Ψηφιακά αρχεία και χρονολόγιο.</p></section>
+      </div>
+      <button id="train-motion" class="secondary-button" type="button" hidden>Κίνηση τρένου</button>
+    </footer>
+  </main>
+</body>
+</html>
