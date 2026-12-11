@@ -12,7 +12,12 @@ public final class AlpsLobby {
 
     // The server holds its team lock when reading or updating a lobby.
     private final Map<String, Role> choices = new LinkedHashMap<>();
+    private final AlpsInvestigation investigation = new AlpsInvestigation();
     private Map<String, List<Role>> assignedRoles = Map.of();
+
+    public AlpsInvestigation investigation() {
+        return investigation;
+    }
 
     public boolean select(String username, Role role, MissionDefinition mission) {
         if (started() || (!choices.containsKey(username) && choices.size() >= mission.maxPlayers())

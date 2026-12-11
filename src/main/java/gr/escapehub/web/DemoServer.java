@@ -6,6 +6,7 @@ import gr.escapehub.account.Account;
 import gr.escapehub.account.AccountRegistry;
 import gr.escapehub.account.ShiftStore;
 import gr.escapehub.account.TeamRegistry;
+import gr.escapehub.mission.AlpsInvestigation;
 import gr.escapehub.mission.AlpsLobby;
 import gr.escapehub.mission.AlpsLobby.Role;
 import gr.escapehub.mission.ArchivePuzzle;
@@ -27,7 +28,6 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -66,7 +66,7 @@ public final class DemoServer implements AutoCloseable {
     private final MissionDefinition lighthouse;
     private final MissionDefinition alps;
     private final Map<String, AlpsLobby> alpsTeams = new HashMap<>();
-    private final Set<String> alpsSolo = new HashSet<>();
+    private final Map<String, AlpsInvestigation> alpsSolo = new HashMap<>();
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final SecureRandom random = new SecureRandom();
     private final Map<String, Room> rooms = new HashMap<>();
@@ -168,6 +168,8 @@ public final class DemoServer implements AutoCloseable {
                 teamsPage(exchange, method);
             } else if (path.equals("/alps")) {
                 alpsPage(exchange, method);
+            } else if (path.equals("/api/alps/interrogation")) {
+                alpsInterrogation(exchange, method);
             } else if (path.equals("/api/room")) {
                 enterRoom(exchange, method);
             } else if (path.equals("/api/accounts")) {
@@ -326,12 +328,12 @@ public final class DemoServer implements AutoCloseable {
     private synchronized void handleAlpsLobby(HttpExchange exchange, String username, Map<String, String> form)
             throws IOException {
         boolean viewing = "GET".equals(exchange.getRequestMethod());
-        if (viewing && "solo".equals(exchange.getRequestURI().getRawQuery()) && alpsSolo.contains(username)) {
+        if (viewing && "solo".equals(exchange.getRequestURI().getRawQuery()) && alpsSolo.containsKey(username)) {
             showAlpsTrain(exchange, List.of(Role.values()));
             return;
         }
         if (form.equals(Map.of("mode", "solo")) && alps.acceptsPlayerCount(1)) {
-            alpsSolo.add(username);
+            alpsSolo.computeIfAbsent(username, ignored -> new AlpsInvestigation());
             redirect(exchange, "/alps?solo");
             return;
         }
@@ -380,6 +382,67 @@ public final class DemoServer implements AutoCloseable {
             return;
         }
         redirect(exchange, "/alps");
+    }
+
+    private synchronized void alpsInterrogation(HttpExchange exchange, String method) throws IOException {
+        boolean posting = method.equals("POST");
+        if (!posting && !method.equals("GET")) {
+            methodNotAllowed(exchange, "GET, POST");
+            return;
+        }
+        String username = signedInUsername(exchange);
+        if (username == null) {
+            respond(exchange, 401, "text/plain", "Sign in before playing");
+            return;
+        }
+        AlpsInvestigation investigation;
+        List<Role> roles;
+        if ("solo".equals(exchange.getRequestURI().getRawQuery())) {
+            investigation = alpsSolo.get(username);
+            roles = List.of(Role.values());
+        } else {
+            Optional<TeamRegistry.Team> membership;
+            try {
+                membership = teams.forMember(username);
+            } catch (IOException storageFailure) {
+                respond(exchange, 503, "text/plain", "Teams unavailable");
+                return;
+            }
+            AlpsLobby lobby = membership.map(team -> alpsTeams.get(team.code())).orElse(null);
+            investigation = lobby == null ? null : lobby.investigation();
+            roles = lobby == null ? List.of() : lobby.rolesFor(username);
+        }
+        boolean canAsk = roles.contains(Role.INTERROGATOR);
+        if (investigation == null || roles.isEmpty() || (posting && !canAsk)) {
+            respond(exchange, 403, "text/plain", "Interrogation unavailable");
+            return;
+        }
+        if (posting) {
+            var form = readForm(exchange);
+            if (form == null) {
+                return;
+            }
+            String evidence = form.getOrDefault("evidence", "");
+            if (!investigation.ask(form.get("question"), evidence)) {
+                respond(exchange, 400, "text/plain", "Question or evidence unavailable");
+                return;
+            }
+        }
+        String questions = canAsk ? investigation.questions().stream().map(question ->
+                jsonEntry(question.id(), question.npcId(), question.npc(), "prompt", question.prompt())
+                        + ",\"requiresEvidence\":" + question.requiresEvidence() + "}")
+                .collect(Collectors.joining(",")) : "";
+        String findings = investigation.findings().stream().map(finding ->
+                jsonEntry(finding.id(), finding.npcId(), finding.npc(), "statement", finding.statement())
+                        + ",\"contradiction\":" + finding.contradiction() + "}")
+                .collect(Collectors.joining(","));
+        respond(exchange, 200, "application/json", "{\"canAsk\":" + canAsk
+                + ",\"questions\":[" + questions + "],\"findings\":[" + findings + "]}");
+    }
+
+    private static String jsonEntry(String id, String npcId, String npc, String field, String text) {
+        return "{\"id\":" + Room.quote(id) + ",\"npcId\":" + Room.quote(npcId) + ",\"npc\":" + Room.quote(npc)
+                + ",\"" + field + "\":" + Room.quote(text);
     }
 
     private void showAlpsLobby(HttpExchange exchange, int status, String panel, String feedback) throws IOException {

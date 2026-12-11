@@ -136,6 +136,59 @@ class DemoServerTest {
     }
 
     @Test
+    void soloInterrogationReleasesOnlyValidatedFindingsAndRequiresCollectedEvidence() throws Exception {
+        String route = "/api/alps/interrogation?solo";
+        assertThat(get(player, route).statusCode()).isEqualTo(401);
+        signIn(player, "Ana");
+        assertThat(get(player, route).statusCode()).isEqualTo(403);
+        post(player, "/alps", "mode=solo");
+
+        assertThat(get(player, route).body()).contains("Bruce Blue", "Clara Crimson", "Vincent Violet",
+                "Greta Grey", "Oliver Olive", "Simon Silver", "Πότε είδες τελευταία φορά τον William White;",
+                "\"findings\":[]")
+                .doesNotContain("thomas-access", "φάρμακο", "\"statement\":", "\"contradiction\":");
+        assertThat(post(player, route, "question=thomas-access&evidence=sofia").statusCode()).isEqualTo(400);
+        assertThat(post(player, route, "question=unknown").statusCode()).isEqualTo(400);
+
+        assertThat(post(player, route, "question=adrian").body())
+                .contains("Είδα τον White να περνά προς τις αποσκευές.")
+                .doesNotContain("thomas-access");
+        assertThat(post(player, route, "question=sofia").body())
+                .contains("Γιατί άνοιξες την πόρτα στον White;",
+                        "Ο White πέρασε προς τις αποσκευές. Ο ελεγκτής τού ξεκλείδωσε την πόρτα.")
+                .doesNotContain("φάρμακο");
+        assertThat(post(player, route, "question=thomas-access&evidence=unknown").statusCode()).isEqualTo(400);
+        assertThat(post(player, route, "question=thomas-access").statusCode()).isEqualTo(400);
+
+        assertThat(post(player, route, "question=thomas-access&evidence=sofia").body()).contains("φάρμακο");
+        assertThat(post(player, route, "question=thomas-access&evidence=sofia").body())
+                .containsOnlyOnce("φάρμακο").containsOnlyOnce("\"contradiction\":true").contains("\"id\":\"thomas-access\",\"npcId\":\"thomas\",\"npc\":\"Simon Silver\"",
+                        "\"id\":\"sofia\",\"npcId\":\"sofia\",\"npc\":\"Clara Crimson\"");
+    }
+
+    @Test
+    void cooperativeInterrogationSharesFindingsButOnlyTheInterrogatorCanAsk() throws Exception {
+        String route = "/api/alps/interrogation";
+        signIn(player, "Ana");
+        post(player, "/teams", "name=Watch");
+        try (HttpClient partner = newPlayer(); HttpClient outsider = newPlayer()) {
+            signIn(partner, "Manos");
+            signIn(outsider, "Other");
+            post(partner, "/teams", "code=" + inviteCode(player));
+            post(player, "/alps", "role=INTERROGATOR");
+            post(partner, "/alps", "role=DETECTIVE");
+            assertThat(get(player, route).statusCode()).isEqualTo(403);
+            assertThat(post(player, "/alps", "mode=team").statusCode()).isEqualTo(303);
+
+            assertThat(post(partner, route, "question=sofia").statusCode()).isEqualTo(403);
+            assertThat(post(player, route, "question=sofia").statusCode()).isEqualTo(200);
+            assertThat(get(partner, route).body()).contains("\"canAsk\":false", "\"questions\":[]", "Ο White πέρασε προς τις αποσκευές.")
+                    .doesNotContain("thomas-access", "φάρμακο");
+            assertThat(get(outsider, route).statusCode()).isEqualTo(403);
+        }
+    }
+
+    @Test
     void catalogLinksToTheProtectedMissionAndBack() throws Exception {
         String catalog = get(player, "/").body();
         assertThat(catalog).contains("href=\"/play\"");
