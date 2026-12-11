@@ -8,6 +8,15 @@
   <script defer src="/alps-train.js"></script>
 </head>
 <body>
+  <svg width="0" height="0" class="alps-symbols" aria-hidden="true">
+    <symbol id="alps-journal" viewBox="0 0 24 24"><path d="M12 6C9 4 6 4 3 5v13c3-1 6-1 9 1 3-2 6-2 9-1V5c-3-1-6-1-9 1Zm0 0v13"/></symbol>
+    <symbol id="alps-adrian" viewBox="0 0 24 24"><path d="m12 3 8 9-8 9-8-9 8-9Z"/></symbol>
+    <symbol id="alps-sofia" viewBox="0 0 24 24"><path d="M12 21c-4 0-7-3-7-7 0-3 2-5 4-7 0 3 1 4 2 4 0-4 3-6 4-8 0 5 5 7 5 11 0 4-3 7-8 7Z"/></symbol>
+    <symbol id="alps-daniel" viewBox="0 0 24 24"><path d="M20 15a9 9 0 1 1-11-11 8 8 0 0 0 11 11Z"/></symbol>
+    <symbol id="alps-elena" viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z"/></symbol>
+    <symbol id="alps-lukas" viewBox="0 0 24 24"><path d="M5 19C3 10 8 5 20 4c0 11-6 16-14 15m-2 2 10-10"/></symbol>
+    <symbol id="alps-thomas" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5 5-2Z"/></symbol>
+  </svg>
   <main class="train-explore">
     <div class="train-scene">
       <div class="train-frame">
@@ -18,38 +27,90 @@
              aria-label="Αντικείμενα επιβάτη">
             <title>Αντικείμενα επιβάτη</title>
             <path d="M0 510H51L54 507H94L98 510H123V567H109L106 572H63L60 567H0Z"/>
+            <polygon class="carriage-marker" points="61,482 69,490 61,498 53,490" aria-hidden="true"/>
           </a>
           <a href="#train-suspects" role="button" aria-controls="train-suspects" aria-pressed="false" aria-label="Ύποπτοι">
             <title>Ύποπτοι</title>
             <path d="M133 510H158L162 507H199L203 510H285L289 507H326L330 510H357V566H340L336 572H319L316 566H176L172 572H155L151 566H133Z"/>
+            <polygon class="carriage-marker" points="245,482 253,490 245,498 237,490" aria-hidden="true"/>
           </a>
           <a href="#train-luggage" role="button" aria-controls="train-luggage" aria-pressed="false"
              aria-label="Βαγόνι αποσκευών">
             <title>Βαγόνι αποσκευών</title>
             <path d="M367 510H391L395 507H433L437 510H518L522 507H560L564 510H591V566H574L570 572H552L548 566H411L407 572H389L385 566H367Z"/>
+            <polygon class="carriage-marker" points="478,482 486,490 478,498 470,490" aria-hidden="true"/>
           </a>
           <a href="#train-records" role="button" aria-controls="train-records" aria-pressed="false" aria-label="Βαγόνι ελέγχου">
             <title>Βαγόνι ελέγχου</title>
             <path d="M600 510H626L630 507H667L671 510H750L754 507H792L797 510H817C837 511 851 524 864 541L872 553Q878 566 865 567H849L845 572H826L822 567H645L641 572H624L620 567H600Z"/>
+            <polygon class="carriage-marker" points="733,482 741,490 733,498 725,490" aria-hidden="true"/>
           </a>
         </svg>
       </div>
     </div>
     <header class="train-header">
-      <a class="brand catalog-back" href="/">← Αποστολές</a>
+      <div class="train-toolbar">
+        <a class="brand catalog-back" href="/">← Αποστολές</a>
+        <button id="open-journal" class="train-journal-button" type="button" aria-controls="train-journal"
+                title="Ημερολόγιο έρευνας" aria-label="Ημερολόγιο έρευνας">
+          <svg class="alps-emblem" aria-hidden="true"><use href="#alps-journal"/></svg>
+          <span id="journal-unread" class="train-journal-unread" aria-hidden="true" hidden></span>
+        </button>
+      </div>
       <h1>{{alps-title}}</h1>
       <p>Η έρευνα ξεκίνησε. Ρόλοι: {{roles}}</p>
     </header>
     <footer class="train-details">
-      <div id="train-investigation" aria-live="polite">
-        <p id="train-hint">Επίλεξε ένα βαγόνι πάνω στο τρένο.<span class="train-swipe"> Σύρε οριζόντια για τα υπόλοιπα.</span></p>
-        <section id="train-belongings" hidden><h2>Αντικείμενα επιβάτη</h2><p>Προσωπικά αντικείμενα και έγγραφα του επιβάτη.</p></section>
-        <section id="train-suspects" hidden><h2>Ύποπτοι</h2><p>Καταθέσεις επιβατών και ελεγκτή.</p></section>
-        <section id="train-luggage" hidden><h2>Βαγόνι αποσκευών</h2><p>Η κλειδωμένη αποσκευή και το περιεχόμενό της.</p></section>
-        <section id="train-records" hidden><h2>Βαγόνι ελέγχου</h2><p>Ψηφιακά αρχεία και χρονολόγιο.</p></section>
-      </div>
+      <p id="train-hint">Επίλεξε ένα βαγόνι πάνω στο τρένο.</p>
       <button id="train-motion" class="secondary-button" type="button" hidden>Κίνηση τρένου</button>
     </footer>
   </main>
+
+  <dialog id="train-panel" aria-labelledby="train-panel-title">
+    <header class="train-panel-header">
+      <div>
+        <h2 id="train-panel-title"></h2>
+        <div id="interrogation-feedback" hidden>
+          <p id="interrogation-status" role="status"></p>
+          <button id="retry-interrogation" class="secondary-button" type="button" hidden>Δοκίμασε ξανά</button>
+        </div>
+      </div>
+      <form method="dialog"><button class="secondary-button" aria-label="Κλείσιμο">×</button></form>
+    </header>
+    <section id="train-belongings" hidden><p>Προσωπικά αντικείμενα και έγγραφα του επιβάτη.</p></section>
+    <section id="train-luggage" hidden><p>Η κλειδωμένη αποσκευή και το περιεχόμενό της.</p></section>
+    <section id="train-records" hidden><p>Ψηφιακά αρχεία και χρονολόγιο.</p></section>
+    <section id="train-suspects" hidden>
+      <p id="interrogation-role-note" hidden>Ο Ανακριτής υποβάλλει τις ερωτήσεις. Τα ευρήματα είναι στο ημερολόγιο.</p>
+      <div id="interrogation-layout" hidden>
+        <nav id="interrogation-npcs" aria-label="Πρόσωπα"></nav>
+        <div id="interrogation-scene">
+          <div class="interrogation-speaker">
+            <span id="interrogation-emblem" aria-hidden="true"></span>
+            <h3 id="interrogation-speaker"></h3>
+            <span id="interrogation-role" hidden>Ελεγκτής</span>
+          </div>
+          <p id="interrogation-prompt">Επίλεξε μια ερώτηση.</p>
+          <button id="interrogation-dialogue" type="button" aria-label="Εμφάνιση ολόκληρης της κατάθεσης" hidden>
+            <span id="interrogation-line" aria-hidden="true"></span>
+          </button>
+          <div id="interrogation-announcement" class="train-screen-reader" aria-live="polite"></div>
+          <div id="interrogation-questions" aria-label="Ερωτήσεις"></div>
+          <form id="interrogation-evidence-form" hidden>
+            <label for="interrogation-evidence">Παρουσίασε τεκμήριο</label>
+            <select id="interrogation-evidence" name="evidence" required></select>
+            <span id="evidence-speaker" hidden></span>
+            <button class="return-button">Παρουσίασε</button>
+          </form>
+        </div>
+      </div>
+    </section>
+    <section id="train-journal" hidden>
+      <p class="journal-count" id="journal-count"></p>
+      <p id="journal-empty">Δεν έχουν καταγραφεί ευρήματα ακόμη.</p>
+      <ul id="interrogation-findings"></ul>
+      <button id="refresh-interrogation" class="secondary-button" type="button">Ανανέωση ευρημάτων</button>
+    </section>
+  </dialog>
 </body>
 </html>

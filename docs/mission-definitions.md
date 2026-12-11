@@ -28,6 +28,23 @@ The lobby state lives in memory. After starting, players can select four carriag
 describe the investigation areas. Puzzles and saved progress for this mission follow separately.
 The Lighthouse continues to use its existing route and storage.
 
-The full-window scene uses a silent MP4 and a WebP poster as fallback. The carriage outlines
-are traced in the 960 × 720 video coordinate space. Keep the train in the same position if
-replacing the clip or update the SVG paths. Narrow screens can pan horizontally across the scene.
+The scene uses a silent MP4 and a WebP poster as fallback. The carriage outlines share the
+video’s 4:3 frame and are traced in 960 × 720 coordinates. A carriage opens its panel directly,
+while the train stays in place. Narrow layouts fit all four carriage hotspots across the scene.
+
+### Καταθέσεις στις Ελβετικές Άλπεις
+
+Τα ευρήματα καταθέσεων καταγράφονται με σταθερό ID ανά ενεργό Alps lobby. Στο solo
+ανήκουν στον παίκτη. Το endpoint επιστρέφει μόνο τις διαθέσιμες ερωτήσεις του
+Ανακριτή και τα ευρήματα που έχουν ήδη αποκτηθεί. Οι επαναλήψεις δεν προσθέτουν
+διπλό εύρημα. Το ημερολόγιο διαβάζει τα ίδια ευρήματα από οποιοδήποτε βαγόνι.
+Το `npcId` παραμένει σταθερό όταν αλλάζει το όνομα που εμφανίζεται στην οθόνη.
+
+Η κατάσταση των καταθέσεων ακολουθεί τη διάρκεια ζωής του Alps lobby στη μνήμη.
+Το `ShiftStore` του #18 αποθηκεύει την πρόοδο του Φάρου. Η αποθήκευση της προόδου
+των Άλπεων μετά από επανεκκίνηση χρειάζεται ξεχωριστή αλλαγή.
+
+Η σήμανση νέας ερώτησης στο βαγόνι προκύπτει από διαθέσιμη ερώτηση του server.
+Οι αντιφάσεις επισημαίνονται μόνο όταν ο server επιστρέψει το αντίστοιχο εύρημα.
+Συλλογή τεκμηρίων από άλλα βαγόνια, πρόοδος γρίφων και ο πλήρης πίνακας τεκμηρίων
+ανήκουν στις επόμενες εργασίες #63–#67.
