@@ -410,12 +410,12 @@ h2 { font-size:36px; }
 #interrogation-npcs {
   display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:0.32rem; padding:0.15rem;
 }
-[data-npc="adrian"] { --npc-accent:#88afd8; }
-[data-npc="sofia"] { --npc-accent:#dd8e94; }
-[data-npc="daniel"] { --npc-accent:#b69edb; }
-[data-npc="elena"] { --npc-accent:#a5afb8; }
-[data-npc="lukas"] { --npc-accent:#adba80; }
-[data-npc="thomas"] { --npc-accent:#c8d1d9; }
+[data-npc="bruce"] { --npc-accent:#88afd8; }
+[data-npc="clara"] { --npc-accent:#dd8e94; }
+[data-npc="vincent"] { --npc-accent:#b69edb; }
+[data-npc="greta"] { --npc-accent:#a5afb8; }
+[data-npc="oliver"] { --npc-accent:#adba80; }
+[data-npc="simon"] { --npc-accent:#c8d1d9; }
 #interrogation-npcs button {
   position:relative; display:grid; justify-items:center; align-content:center; gap:0.18rem;
   min-height:3rem; padding:0.25rem 0.18rem; border:0; border-radius:0.2rem;

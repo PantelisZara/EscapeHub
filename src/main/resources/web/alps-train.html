@@ -10,12 +10,12 @@
 <body>
   <svg width="0" height="0" class="alps-symbols" aria-hidden="true">
     <symbol id="alps-journal" viewBox="0 0 24 24"><path d="M12 6C9 4 6 4 3 5v13c3-1 6-1 9 1 3-2 6-2 9-1V5c-3-1-6-1-9 1Zm0 0v13"/></symbol>
-    <symbol id="alps-adrian" viewBox="0 0 24 24"><path d="m12 3 8 9-8 9-8-9 8-9Z"/></symbol>
-    <symbol id="alps-sofia" viewBox="0 0 24 24"><path d="M12 21c-4 0-7-3-7-7 0-3 2-5 4-7 0 3 1 4 2 4 0-4 3-6 4-8 0 5 5 7 5 11 0 4-3 7-8 7Z"/></symbol>
-    <symbol id="alps-daniel" viewBox="0 0 24 24"><path d="M20 15a9 9 0 1 1-11-11 8 8 0 0 0 11 11Z"/></symbol>
-    <symbol id="alps-elena" viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z"/></symbol>
-    <symbol id="alps-lukas" viewBox="0 0 24 24"><path d="M5 19C3 10 8 5 20 4c0 11-6 16-14 15m-2 2 10-10"/></symbol>
-    <symbol id="alps-thomas" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5 5-2Z"/></symbol>
+    <symbol id="alps-bruce" viewBox="0 0 24 24"><path d="m12 3 8 9-8 9-8-9 8-9Z"/></symbol>
+    <symbol id="alps-clara" viewBox="0 0 24 24"><path d="M12 21c-4 0-7-3-7-7 0-3 2-5 4-7 0 3 1 4 2 4 0-4 3-6 4-8 0 5 5 7 5 11 0 4-3 7-8 7Z"/></symbol>
+    <symbol id="alps-vincent" viewBox="0 0 24 24"><path d="M20 15a9 9 0 1 1-11-11 8 8 0 0 0 11 11Z"/></symbol>
+    <symbol id="alps-greta" viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z"/></symbol>
+    <symbol id="alps-oliver" viewBox="0 0 24 24"><path d="M5 19C3 10 8 5 20 4c0 11-6 16-14 15m-2 2 10-10"/></symbol>
+    <symbol id="alps-simon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5 5-2Z"/></symbol>
   </svg>
   <main class="train-explore">
     <div class="train-scene">
@@ -81,6 +81,11 @@
     <section id="train-luggage" hidden><p>Η κλειδωμένη αποσκευή και το περιεχόμενό της.</p></section>
     <section id="train-records" hidden><p>Ψηφιακά αρχεία και χρονολόγιο.</p></section>
     <section id="train-suspects" hidden>
+      <details id="interrogation-brief" open>
+        <summary>Σημείωμα υπόθεσης</summary>
+        <p>Ο William White βρέθηκε νεκρός στο τρένο. Η πρόσβαση στο βαγόνι αποσκευών ελέγχεται.
+          Εξακρίβωσε τις τελευταίες κινήσεις του και ποιος είχε πρόσβαση. Ξεχώρισε τι είδε ο καθένας από όσα άκουσε ή υπέθεσε.</p>
+      </details>
       <p id="interrogation-role-note" hidden>Ο Ανακριτής υποβάλλει τις ερωτήσεις. Τα ευρήματα είναι στο ημερολόγιο.</p>
       <div id="interrogation-layout" hidden>
         <nav id="interrogation-npcs" aria-label="Πρόσωπα"></nav>
@@ -90,7 +95,7 @@
             <h3 id="interrogation-speaker"></h3>
             <span id="interrogation-role" hidden>Ελεγκτής</span>
           </div>
-          <p id="interrogation-prompt">Επίλεξε μια ερώτηση.</p>
+          <p id="interrogation-prompt">Επίλεξε τι θέλεις να εξακριβώσεις. Μία ερώτηση ανά γύρο.</p>
           <button id="interrogation-dialogue" type="button" aria-label="Εμφάνιση ολόκληρης της κατάθεσης" hidden>
             <span id="interrogation-line" aria-hidden="true"></span>
           </button>

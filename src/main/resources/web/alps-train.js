@@ -82,7 +82,7 @@ const investigationUrl = '/api/alps/interrogation' + (location.search === '?solo
 let investigation = { questions: [], findings: [] };
 let activeNpc = '';
 let activeQuestion = '';
-let evidenceQuestion = '';
+let evidenceQuestion;
 let typingTimer;
 let responseText = '';
 let loading = false;
@@ -168,7 +168,7 @@ function showDialogue(finding, animate = false) {
 }
 
 function showEvidenceForm(question) {
-  evidenceQuestion = question.id;
+  evidenceQuestion = question;
   evidenceSelect.replaceChildren(new Option('Επίλεξε τεκμήριο', ''),
     ...investigation.findings.map(finding => new Option(finding.npc + ' — ' + finding.statement, finding.id)));
   updateEvidenceSpeaker();
@@ -216,18 +216,19 @@ function renderJournal() {
 }
 
 function questionCard(question, findings) {
-  const finding = findings.find(item => item.id === question.id);
+  const finding = findings.find(item => item.id === question.findingId);
   const card = document.createElement('button');
   card.type = 'button';
   card.className = 'interrogation-question';
   card.dataset.question = question.id;
   card.textContent = question.prompt;
-  if (finding || question.requiresEvidence) {
+  if (finding || question.asked || question.requiresEvidence) {
     const label = document.createElement('small');
-    label.textContent = finding ? 'Καταγράφηκε' : 'Παρουσίαση τεκμηρίου';
+    label.textContent = finding ? 'Καταγράφηκε' : question.asked ? 'Ρωτήθηκε' : 'Παρουσίαση τεκμηρίου';
     card.append(label);
   }
-  if (finding) card.classList.add('asked');
+  if (finding || question.asked) card.classList.add('asked');
+  card.disabled = !finding && (question.complete || question.blocked);
   card.setAttribute('aria-pressed', String(activeQuestion === question.id));
   card.addEventListener('click', () => {
     if (loading) return;
@@ -240,7 +241,7 @@ function questionCard(question, findings) {
     } else if (question.requiresEvidence) {
       showEvidenceForm(question);
     } else {
-      loadInterrogation(new URLSearchParams({ question: question.id }));
+      loadInterrogation(new URLSearchParams({ question: question.id, revision: question.revision }));
     }
   });
   return card;
@@ -254,8 +255,19 @@ function renderScene() {
     document.querySelector('#interrogation-emblem').replaceChildren(...(activeNpc ? [emblem(activeNpc)] : []));
   }
   speaker.textContent = available[0]?.npc ?? '';
-  document.querySelector('#interrogation-role').hidden = activeNpc !== 'thomas';
+  document.querySelector('#interrogation-role').hidden = activeNpc !== 'simon';
   questionsPanel.replaceChildren(...available.map(question => questionCard(question, findings)));
+  const blocked = available.find(question => question.blocked);
+  if (blocked) {
+    const reconsider = document.createElement('button');
+    reconsider.type = 'button';
+    reconsider.className = 'secondary-button';
+    reconsider.textContent = 'Επανεξέτασε τι μπορούσε να γνωρίζει';
+    reconsider.addEventListener('click', () => loadInterrogation(new URLSearchParams({
+      question: blocked.id, revision: blocked.revision, action: 'reconsider'
+    })));
+    questionsPanel.append(reconsider);
+  }
 }
 
 function renderNpcs() {
@@ -289,7 +301,7 @@ function renderNpcs() {
       activeNpc = npcId;
       for (const npc of npcList.children) npc.setAttribute('aria-pressed', String(npc === button));
       const finding = investigation.findings.findLast(item => item.npcId === npcId);
-      activeQuestion = finding?.id ?? '';
+      activeQuestion = investigation.questions.find(question => question.findingId === finding?.id)?.id ?? '';
       evidenceForm.hidden = true;
       showDialogue(finding);
       renderScene();
@@ -330,7 +342,7 @@ async function loadInterrogation(body) {
       retry.hidden = false;
       return;
     }
-    if (!response.ok) throw new Error('Interrogation HTTP ' + response.status);
+    if (!response.ok && response.status !== 409) throw new Error('Interrogation HTTP ' + response.status);
     const previous = investigation;
     investigation = await response.json();
     if (previous.canAsk !== undefined) {
@@ -345,14 +357,20 @@ async function loadInterrogation(body) {
     renderNpcs();
     if (!journal.hidden) renderJournal();
     status.textContent = '';
+    if (response.status === 409) {
+      evidenceForm.hidden = true;
+      status.textContent = 'Ο γύρος έχει ήδη αλλάξει.';
+    }
     document.querySelector('#interrogation-role-note').hidden = investigation.canAsk;
-    if (questionId) {
-      const finding = investigation.findings.find(item => item.id === questionId);
-      const isNew = finding && !previous.findings.some(item => item.id === questionId);
+    if (investigation.reply) {
+      const answered = investigation.questions.find(question => question.id === questionId);
+      const finding = investigation.findings.find(item => item.id === answered?.findingId);
+      const isNew = finding && !previous.findings.some(item => item.id === finding.id);
       if (activeNpc === requestedNpc) {
         activeQuestion = questionId;
+        document.querySelector('#interrogation-brief').open = false;
         evidenceForm.hidden = true;
-        showDialogue(finding, isNew && trainPanel.open && !suspects.hidden);
+        showDialogue(investigation.reply, trainPanel.open && !suspects.hidden);
       }
       if (isNew) {
         const contradiction = finding.contradiction;
@@ -363,7 +381,7 @@ async function loadInterrogation(body) {
       }
     }
     renderScene();
-    if (questionId && activeNpc === requestedNpc && trainPanel.open && !suspects.hidden) dialogue.focus({ preventScroll: true });
+    if (investigation.reply && activeNpc === requestedNpc && trainPanel.open && !suspects.hidden) dialogue.focus({ preventScroll: true });
   } catch (error) {
     console.warn('Alps interrogation request failed:', error);
     status.textContent = 'Η επικοινωνία διακόπηκε. Ανανέωσε τις καταθέσεις.';
@@ -398,6 +416,8 @@ refresh.addEventListener('click', () => loadInterrogation());
 evidenceSelect.addEventListener('change', updateEvidenceSpeaker);
 evidenceForm.addEventListener('submit', event => {
   event.preventDefault();
-  loadInterrogation(new URLSearchParams({ question: evidenceQuestion, evidence: evidenceSelect.value }));
+  loadInterrogation(new URLSearchParams({
+    question: evidenceQuestion.id, revision: evidenceQuestion.revision, evidence: evidenceSelect.value
+  }));
 });
 loadInterrogation();
