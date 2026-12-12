@@ -81,6 +81,11 @@
     <section id="train-luggage" hidden><p>Η κλειδωμένη αποσκευή και το περιεχόμενό της.</p></section>
     <section id="train-records" hidden><p>Ψηφιακά αρχεία και χρονολόγιο.</p></section>
     <section id="train-suspects" hidden>
+      <details id="interrogation-brief" open>
+        <summary>Σημείωμα υπόθεσης</summary>
+        <p>Ο William White βρέθηκε νεκρός στο τρένο. Η πρόσβαση στο βαγόνι αποσκευών ελέγχεται.
+          Εξακρίβωσε τις τελευταίες κινήσεις του και ποιος είχε πρόσβαση. Ξεχώρισε τι είδε ο καθένας από όσα άκουσε ή υπέθεσε.</p>
+      </details>
       <p id="interrogation-role-note" hidden>Ο Ανακριτής υποβάλλει τις ερωτήσεις. Τα ευρήματα είναι στο ημερολόγιο.</p>
       <div id="interrogation-layout" hidden>
         <nav id="interrogation-npcs" aria-label="Πρόσωπα"></nav>
@@ -90,7 +95,7 @@
             <h3 id="interrogation-speaker"></h3>
             <span id="interrogation-role" hidden>Ελεγκτής</span>
           </div>
-          <p id="interrogation-prompt">Επίλεξε μια ερώτηση.</p>
+          <p id="interrogation-prompt">Επίλεξε τι θέλεις να εξακριβώσεις. Μία ερώτηση ανά γύρο.</p>
           <button id="interrogation-dialogue" type="button" aria-label="Εμφάνιση ολόκληρης της κατάθεσης" hidden>
             <span id="interrogation-line" aria-hidden="true"></span>
           </button>

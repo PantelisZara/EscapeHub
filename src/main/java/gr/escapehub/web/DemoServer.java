@@ -417,27 +417,40 @@ public final class DemoServer implements AutoCloseable {
             respond(exchange, 403, "text/plain", "Interrogation unavailable");
             return;
         }
+        AlpsInvestigation.Reply reply = null;
+        int status = 200;
         if (posting) {
             var form = readForm(exchange);
             if (form == null) {
                 return;
             }
-            String evidence = form.getOrDefault("evidence", "");
-            if (!investigation.ask(form.get("question"), evidence)) {
-                respond(exchange, 400, "text/plain", "Question or evidence unavailable");
+            int revision;
+            try {
+                revision = Integer.parseInt(form.get("revision"));
+            } catch (NumberFormatException invalidRevision) {
+                respond(exchange, 400, "text/plain", "Invalid interrogation round");
                 return;
             }
+            var turn = investigation.act(form.get("question"), form.getOrDefault("evidence", ""),
+                    revision, "reconsider".equals(form.get("action")));
+            status = turn.status();
+            reply = turn.reply();
         }
         String questions = canAsk ? investigation.questions().stream().map(question ->
                 jsonEntry(question.id(), question.npcId(), question.npc(), "prompt", question.prompt())
-                        + ",\"requiresEvidence\":" + question.requiresEvidence() + "}")
+                        + ",\"requiresEvidence\":" + question.requiresEvidence()
+                        + ",\"revision\":" + question.revision() + ",\"blocked\":" + question.blocked()
+                        + ",\"complete\":" + question.complete() + ",\"asked\":" + question.asked()
+                        + ",\"findingId\":" + Room.quote(question.findingId()) + "}")
                 .collect(Collectors.joining(",")) : "";
         String findings = investigation.findings().stream().map(finding ->
                 jsonEntry(finding.id(), finding.npcId(), finding.npc(), "statement", finding.statement())
                         + ",\"contradiction\":" + finding.contradiction() + "}")
                 .collect(Collectors.joining(","));
-        respond(exchange, 200, "application/json", "{\"canAsk\":" + canAsk
-                + ",\"questions\":[" + questions + "],\"findings\":[" + findings + "]}");
+        String answer = reply == null ? "null"
+                : jsonEntry(reply.id(), reply.npcId(), reply.npc(), "statement", reply.statement()) + "}";
+        respond(exchange, status, "application/json", "{\"canAsk\":" + canAsk
+                + ",\"questions\":[" + questions + "],\"findings\":[" + findings + "],\"reply\":" + answer + "}");
     }
 
     private static String jsonEntry(String id, String npcId, String npc, String field, String text) {
