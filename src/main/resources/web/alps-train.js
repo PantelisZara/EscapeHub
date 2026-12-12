@@ -255,7 +255,7 @@ function renderScene() {
     document.querySelector('#interrogation-emblem').replaceChildren(...(activeNpc ? [emblem(activeNpc)] : []));
   }
   speaker.textContent = available[0]?.npc ?? '';
-  document.querySelector('#interrogation-role').hidden = activeNpc !== 'thomas';
+  document.querySelector('#interrogation-role').hidden = activeNpc !== 'simon';
   questionsPanel.replaceChildren(...available.map(question => questionCard(question, findings)));
   const blocked = available.find(question => question.blocked);
   if (blocked) {

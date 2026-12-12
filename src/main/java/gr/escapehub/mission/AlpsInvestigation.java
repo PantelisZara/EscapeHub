@@ -1,6 +1,7 @@
 package gr.escapehub.mission;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -8,47 +9,49 @@ import java.util.Set;
 
 public final class AlpsInvestigation {
     private static final List<Dialogue> DIALOGUES = List.of(
-            equivalent("adrian-desk", Npc.ADRIAN, "Τι έβλεπες από τη θέση σου μετά την αναχώρηση;",
+            equivalent("bruce-sightline", Npc.BRUCE, "Τι έβλεπες από τη θέση σου μετά την αναχώρηση;",
                     "Από το τραπεζάκι δίπλα στο παράθυρο είδα τον White να πηγαίνει προς τις αποσκευές."),
-            new Dialogue("adrian", Npc.ADRIAN, "Είδες τον White μετά την αναχώρηση; Προς τα πού πήγαινε;",
+            new Dialogue("bruce", Npc.BRUCE, "Είδες τον White μετά την αναχώρηση; Προς τα πού πήγαινε;",
                     "Έγραφα στο τετράδιό μου κοντά στο παράθυρο. Είδα τον White να περνά προς τις αποσκευές.", "", false),
-            neutral("adrian-door", Npc.ADRIAN, "Έβλεπες ποιος άνοιξε την πόρτα των αποσκευών;",
+            neutral("bruce-door", Npc.BRUCE, "Έβλεπες ποιος άνοιξε την πόρτα των αποσκευών;",
                     "Από τη θέση μου έβλεπα τον διάδρομο, αλλά όχι την πόρτα των αποσκευών."),
-            neutral("sofia-sound", Npc.SOFIA, "Άκουσες τον White να μιλά με κάποιον;",
+            neutral("clara-conversation", Npc.CLARA, "Άκουσες τον White να μιλά με κάποιον;",
                     "Όχι. Από τον διάδρομο άκουγα μόνο το τρένο."),
-            equivalent("sofia-inside", Npc.SOFIA, "Είδες αν και πώς άνοιξε η πόρτα για τον White;",
+            equivalent("clara-unlock", Npc.CLARA, "Είδες αν και πώς άνοιξε η πόρτα για τον White;",
                     "Ήμουν στον διάδρομο. Είδα τον ελεγκτή να ξεκλειδώνει την πόρτα για τον White."),
-            new Dialogue("sofia", Npc.SOFIA, "Ποιον είδες κοντά στην πόρτα των αποσκευών;",
+            new Dialogue("clara", Npc.CLARA, "Ποιον είδες κοντά στην πόρτα των αποσκευών;",
                     "Ο White πέρασε προς τις αποσκευές. Ο ελεγκτής τού ξεκλείδωσε την πόρτα.", "", false),
-            new Dialogue("daniel", Npc.DANIEL, "Πότε είδες τελευταία φορά τον William White;",
+            new Dialogue("vincent", Npc.VINCENT, "Πότε είδες τελευταία φορά τον William White;",
                     "Τον είδα όταν επιβιβάστηκε. Ύστερα έμεινα στη θέση μου, διαβάζοντας.", "", false),
-            equivalent("daniel-book", Npc.DANIEL, "Πού βρισκόσουν μετά την επιβίβαση;",
+            equivalent("vincent-alibi", Npc.VINCENT, "Πού βρισκόσουν μετά την επιβίβαση;",
                     "Στη θέση μου, διαβάζοντας. Τον White τον είχα δει μόνο όταν επιβιβάστηκε."),
-            neutral("daniel-door", Npc.DANIEL, "Έβλεπες την πόρτα των αποσκευών από τη θέση σου;",
+            neutral("vincent-sightline", Npc.VINCENT, "Έβλεπες την πόρτα των αποσκευών από τη θέση σου;",
                     "Όχι. Από τη θέση μου δεν μπορούσα να δω ποιος μπήκε."),
-            equivalent("elena-person", Npc.ELENA, "Τι θυμάσαι από τον διάδρομο μετά την αναχώρηση;",
+            equivalent("greta-corridor", Npc.GRETA, "Τι θυμάσαι από τον διάδρομο μετά την αναχώρηση;",
                     "Ήμουν στο τηλέφωνο. Άκουσα κλειδιά, αλλά δεν είδα ποιος περνούσε."),
-            new Dialogue("elena", Npc.ELENA, "Άκουσες κάτι από την πλευρά των αποσκευών μετά την αναχώρηση;",
+            new Dialogue("greta", Npc.GRETA, "Άκουσες κάτι από την πλευρά των αποσκευών μετά την αναχώρηση;",
                     "Μιλούσα στο τηλέφωνο κοντά στην πόρτα. Άκουσα κλειδιά, αλλά δεν είδα ποιος περνούσε.", "", false),
-            neutral("elena-call", Npc.ELENA, "Μπορεί κάποιος άλλος να επιβεβαιώσει ποιος ήταν στον διάδρομο;",
+            neutral("greta-corroboration", Npc.GRETA, "Μπορεί κάποιος άλλος να επιβεβαιώσει ποιος ήταν στον διάδρομο;",
                     "Μιλούσα με μια φίλη που δεν ήταν στο τρένο. Δεν ξέρει ποιος πέρασε."),
-            equivalent("lukas-ticket", Npc.LUKAS, "Παρατήρησες φως ή κίνηση στις αποσκευές;",
+            equivalent("oliver-light", Npc.OLIVER, "Παρατήρησες φως ή κίνηση στις αποσκευές;",
                     "Γύριζα από τον διάδρομο όπου έψαχνα το εισιτήριό μου. Τότε είδα φως στο βαγόνι αποσκευών."),
-            neutral("lukas-inside", Npc.LUKAS, "Μπορούσες να αναγνωρίσεις κάποιον μέσα στις αποσκευές;",
+            neutral("oliver-occupants", Npc.OLIVER, "Μπορούσες να αναγνωρίσεις κάποιον μέσα στις αποσκευές;",
                     "Όχι. Από τον διάδρομο δεν έβλεπα το εσωτερικό του βαγονιού."),
-            new Dialogue("lukas", Npc.LUKAS, "Τι πρόσεξες περνώντας από τον διάδρομο;",
+            new Dialogue("oliver", Npc.OLIVER, "Τι πρόσεξες περνώντας από τον διάδρομο;",
                     "Έψαχνα το εισιτήριό μου. Είδα φως στο βαγόνι αποσκευών όταν γύρισα στη θέση μου.", "", false),
-            new Dialogue("thomas", Npc.THOMAS, "Ξεκλείδωσες τις αποσκευές για κάποιον σε αυτή τη διαδρομή;",
+            new Dialogue("simon", Npc.SIMON, "Ξεκλείδωσες τις αποσκευές για κάποιον σε αυτή τη διαδρομή;",
                     "Η πόρτα είναι κλειδωμένη. Σε αυτή τη διαδρομή δεν την άνοιξα για κανέναν.", "", false),
-            equivalent("thomas-key", Npc.THOMAS, "Πώς ελέγχεις την πρόσβαση στις αποσκευές κατά τη βάρδια;",
+            equivalent("simon-access-control", Npc.SIMON, "Πώς ελέγχεις την πρόσβαση στις αποσκευές κατά τη βάρδια;",
                     "Κρατώ τα κλειδιά μαζί μου. Σε αυτή τη διαδρομή δεν άνοιξα την πόρτα για κανέναν."),
-            neutral("thomas-log", Npc.THOMAS, "Τι καταγράφεις συνήθως στο βιβλίο βάρδιας;",
+            neutral("simon-log-policy", Npc.SIMON, "Τι καταγράφεις συνήθως στο βιβλίο βάρδιας;",
                     "Σημειώνω τα έκτακτα περιστατικά της βάρδιας."),
-            new Dialogue("thomas-access", Npc.THOMAS, "Τι απαντάς στη μαρτυρία για την πόρτα των αποσκευών;",
+            new Dialogue("simon-access", Npc.SIMON, "Τι απαντάς στη μαρτυρία για την πόρτα των αποσκευών;",
                     "Του άνοιξα για ένα φάρμακο που ξέχασε στη βαλίτσα του. Δεν το σημείωσα στο βιβλίο βάρδιας.",
-                    "sofia", true));
+                    "clara", true));
 
     private final Set<String> collected = new LinkedHashSet<>();
+
+    private final Set<String> asked = new HashSet<>();
 
     private final Map<String, Round> rounds = new HashMap<>();
 
@@ -77,12 +80,12 @@ public final class AlpsInvestigation {
     }
 
     private enum Npc {
-        ADRIAN("adrian", "Bruce Blue"),
-        SOFIA("sofia", "Clara Crimson"),
-        DANIEL("daniel", "Vincent Violet"),
-        ELENA("elena", "Greta Grey"),
-        LUKAS("lukas", "Oliver Olive"),
-        THOMAS("thomas", "Simon Silver");
+        BRUCE("bruce", "Bruce Blue"),
+        CLARA("clara", "Clara Crimson"),
+        VINCENT("vincent", "Vincent Violet"),
+        GRETA("greta", "Greta Grey"),
+        OLIVER("oliver", "Oliver Olive"),
+        SIMON("simon", "Simon Silver");
 
         private final String id;
         private final String displayName;
@@ -103,9 +106,9 @@ public final class AlpsInvestigation {
             return evidence.isEmpty() ? npc.id : id;
         }
 
-        Question question(Round round) {
+        Question question(Round round, boolean asked) {
             return new Question(id, npc.id, npc.displayName, prompt, !evidence.isEmpty(),
-                    round.revision(), round.blocked(), round.complete(), id.equals(round.lastQuestion()),
+                    round.revision(), round.blocked(), round.complete(), asked,
                     round.complete() && id.equals(round.lastQuestion()) ? findingId : "");
         }
 
@@ -116,7 +119,7 @@ public final class AlpsInvestigation {
 
     public List<Question> questions() {
         return DIALOGUES.stream().filter(this::available)
-                .map(dialogue -> dialogue.question(round(dialogue))).toList();
+                .map(dialogue -> dialogue.question(round(dialogue), asked.contains(dialogue.id()))).toList();
     }
 
     public List<Finding> findings() {
@@ -146,6 +149,7 @@ public final class AlpsInvestigation {
         if (awarded) {
             collected.add(dialogue.findingId());
         }
+        asked.add(id);
         rounds.put(dialogue.roundId(), new Round(revision + 1, !awarded, awarded, id));
         String answer = relevant ? dialogue.statement() : "Η κατάθεση αυτή δεν λέει ποιος ξεκλείδωσε την πόρτα.";
         return new Turn(200, new Reply(id, dialogue.npc().id, dialogue.npc().displayName, answer));

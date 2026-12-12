@@ -146,29 +146,29 @@ class DemoServerTest {
         assertThat(get(player, route).body()).contains("Bruce Blue", "Clara Crimson", "Vincent Violet",
                 "Greta Grey", "Oliver Olive", "Simon Silver", "Πότε είδες τελευταία φορά τον William White;",
                 "\"findings\":[]")
-                .doesNotContain("thomas-access", "φάρμακο", "\"statement\":", "\"contradiction\":");
-        assertThat(post(player, route, "question=thomas-access&evidence=sofia&revision=0").statusCode()).isEqualTo(400);
+                .doesNotContain("\"id\":\"simon-access\"", "φάρμακο", "\"statement\":", "\"contradiction\":");
+        assertThat(post(player, route, "question=simon-access&evidence=clara&revision=0").statusCode()).isEqualTo(400);
         assertThat(post(player, route, "question=unknown&revision=0").statusCode()).isEqualTo(400);
 
-        assertThat(post(player, route, "question=adrian&revision=0").body())
+        assertThat(post(player, route, "question=bruce&revision=0").body())
                 .contains("Είδα τον White να περνά προς τις αποσκευές.")
-                .doesNotContain("thomas-access");
-        assertThat(post(player, route, "question=thomas&revision=0").statusCode()).isEqualTo(200);
-        assertThat(post(player, route, "question=sofia&revision=0").body())
+                .doesNotContain("\"id\":\"simon-access\"");
+        assertThat(post(player, route, "question=simon&revision=0").statusCode()).isEqualTo(200);
+        assertThat(post(player, route, "question=clara&revision=0").body())
                 .contains("Τι απαντάς στη μαρτυρία για την πόρτα των αποσκευών;",
                         "Ο White πέρασε προς τις αποσκευές. Ο ελεγκτής τού ξεκλείδωσε την πόρτα.")
                 .doesNotContain("φάρμακο");
-        assertThat(post(player, route, "question=thomas-access&evidence=unknown&revision=0").statusCode()).isEqualTo(400);
-        assertThat(post(player, route, "question=thomas-access&revision=0").statusCode()).isEqualTo(400);
+        assertThat(post(player, route, "question=simon-access&evidence=unknown&revision=0").statusCode()).isEqualTo(400);
+        assertThat(post(player, route, "question=simon-access&revision=0").statusCode()).isEqualTo(400);
 
-        assertThat(post(player, route, "question=thomas-access&evidence=adrian&revision=0").body())
+        assertThat(post(player, route, "question=simon-access&evidence=bruce&revision=0").body())
                 .contains("Η κατάθεση αυτή δεν λέει ποιος ξεκλείδωσε την πόρτα.").doesNotContain("φάρμακο");
-        assertThat(post(player, route, "question=thomas-access&evidence=sofia&revision=0").statusCode()).isEqualTo(409);
-        assertThat(post(player, route, "question=thomas-access&action=reconsider&revision=1").statusCode())
+        assertThat(post(player, route, "question=simon-access&evidence=clara&revision=0").statusCode()).isEqualTo(409);
+        assertThat(post(player, route, "question=simon-access&action=reconsider&revision=1").statusCode())
                 .isEqualTo(200);
-        assertThat(post(player, route, "question=thomas-access&evidence=sofia&revision=2").body())
-                .contains("φάρμακο").containsOnlyOnce("\"contradiction\":true").contains("\"id\":\"thomas-access\",\"npcId\":\"thomas\",\"npc\":\"Simon Silver\"",
-                        "\"id\":\"sofia\",\"npcId\":\"sofia\",\"npc\":\"Clara Crimson\"");
+        assertThat(post(player, route, "question=simon-access&evidence=clara&revision=2").body())
+                .contains("φάρμακο").containsOnlyOnce("\"contradiction\":true").contains("\"id\":\"simon-access\",\"npcId\":\"simon\",\"npc\":\"Simon Silver\"",
+                        "\"id\":\"clara\",\"npcId\":\"clara\",\"npc\":\"Clara Crimson\"");
     }
 
     @Test
@@ -177,22 +177,24 @@ class DemoServerTest {
         signIn(player, "Ana");
         post(player, "/alps", "mode=solo");
 
-        assertThat(get(player, route).body()).contains("adrian-desk", "adrian-door", "sofia-sound", "sofia-inside");
-        assertThat(post(player, route, "question=adrian-door&revision=0").body())
+        assertThat(get(player, route).body()).contains("bruce-sightline", "bruce-door", "clara-conversation", "clara-unlock");
+        assertThat(post(player, route, "question=bruce-door&revision=0").body())
                 .contains("Από τη θέση μου έβλεπα τον διάδρομο, αλλά όχι την πόρτα των αποσκευών.", "\"findings\":[]", "\"blocked\":true");
-        assertThat(post(player, route, "question=adrian&revision=0").statusCode()).isEqualTo(409);
-        assertThat(post(player, route, "question=adrian&revision=1").statusCode()).isEqualTo(409);
-        assertThat(post(player, route, "question=adrian&action=reconsider&revision=1").statusCode()).isEqualTo(200);
-        assertThat(post(player, route, "question=adrian&revision=2").body())
+        assertThat(post(player, route, "question=bruce&revision=0").statusCode()).isEqualTo(409);
+        assertThat(post(player, route, "question=bruce&revision=1").statusCode()).isEqualTo(409);
+        assertThat(post(player, route, "question=bruce&action=reconsider&revision=1").statusCode()).isEqualTo(200);
+        assertThat(post(player, route, "question=bruce&revision=2").body())
                 .containsOnlyOnce("\"contradiction\":false");
-        assertThat(post(player, route, "question=adrian&revision=2").statusCode()).isEqualTo(409);
+        assertThat(post(player, route, "question=bruce&revision=2").statusCode()).isEqualTo(409);
 
-        var first = player.sendAsync(formRequest(route, "question=sofia&revision=0"),
+        var first = player.sendAsync(formRequest(route, "question=clara&revision=0"),
                 HttpResponse.BodyHandlers.ofString());
-        var second = player.sendAsync(formRequest(route, "question=sofia&revision=0"),
+        var second = player.sendAsync(formRequest(route, "question=clara&revision=0"),
                 HttpResponse.BodyHandlers.ofString());
         assertThat(List.of(first.get().statusCode(), second.get().statusCode())).containsExactlyInAnyOrder(200, 409);
-        assertThat(get(player, route).body()).containsOnlyOnce("\"statement\":\"Ο White πέρασε");
+        assertThat(get(player, route).body())
+                .containsPattern("\"id\":\"bruce-door\"[^}]*\"asked\":true")
+                .containsOnlyOnce("\"statement\":\"Ο White πέρασε");
 
     }
 
@@ -202,15 +204,15 @@ class DemoServerTest {
         signIn(player, "Ana");
         post(player, "/alps", "mode=solo");
 
-        assertThat(get(player, route).body()).doesNotContain("\"findingId\":\"sofia\"");
-        assertThat(post(player, route, "question=sofia-inside&revision=0").body())
+        assertThat(get(player, route).body()).doesNotContain("\"findingId\":\"clara\"");
+        assertThat(post(player, route, "question=clara-unlock&revision=0").body())
                 .contains("Είδα τον ελεγκτή να ξεκλειδώνει την πόρτα για τον White.",
-                        "\"findingId\":\"sofia\"")
+                        "\"findingId\":\"clara\"")
                 .containsOnlyOnce("\"contradiction\":false");
-        assertThat(post(player, route, "question=sofia&revision=1").statusCode()).isEqualTo(409);
+        assertThat(post(player, route, "question=clara&revision=1").statusCode()).isEqualTo(409);
 
-        post(player, route, "question=thomas-key&revision=0");
-        assertThat(post(player, route, "question=thomas-access&evidence=sofia&revision=0").body())
+        post(player, route, "question=simon-access-control&revision=0");
+        assertThat(post(player, route, "question=simon-access&evidence=clara&revision=0").body())
                 .containsOnlyOnce("\"contradiction\":true");
     }
 
@@ -228,10 +230,10 @@ class DemoServerTest {
             assertThat(get(player, route).statusCode()).isEqualTo(403);
             assertThat(post(player, "/alps", "mode=team").statusCode()).isEqualTo(303);
 
-            assertThat(post(partner, route, "question=sofia&revision=0").statusCode()).isEqualTo(403);
-            assertThat(post(player, route, "question=sofia&revision=0").statusCode()).isEqualTo(200);
+            assertThat(post(partner, route, "question=clara&revision=0").statusCode()).isEqualTo(403);
+            assertThat(post(player, route, "question=clara&revision=0").statusCode()).isEqualTo(200);
             assertThat(get(partner, route).body()).contains("\"canAsk\":false", "\"questions\":[]", "Ο White πέρασε προς τις αποσκευές.")
-                    .doesNotContain("thomas-access", "φάρμακο");
+                    .doesNotContain("\"id\":\"simon-access\"", "φάρμακο");
             assertThat(get(outsider, route).statusCode()).isEqualTo(403);
         }
     }
