@@ -49,6 +49,30 @@ public final class AlpsInvestigation {
                     "Του άνοιξα για ένα φάρμακο που ξέχασε στη βαλίτσα του. Δεν το σημείωσα στο βιβλίο βάρδιας.",
                     "clara", true));
 
+    private AlpsPuzzles puzzles;
+
+    public AlpsPuzzles puzzles(MissionDefinition mission) {
+        if (puzzles == null) {
+            puzzles = new AlpsPuzzles(mission);
+        }
+        return puzzles;
+    }
+
+    void resetPartialLuggage() {
+        if (puzzles != null) {
+            puzzles.resetPartialLuggage();
+        }
+    }
+
+    public void collectPuzzleFinding(String path) {
+        if (puzzles != null && puzzles.solved(path)) {
+            collected.add(path);
+            if (AlpsPuzzles.LUGGAGE.equals(path)) {
+                collected.add("luggage-transfer-slip");
+            }
+        }
+    }
+
     private final Set<String> collected = new LinkedHashSet<>();
 
     private final Set<String> asked = new HashSet<>();
@@ -123,8 +147,22 @@ public final class AlpsInvestigation {
     }
 
     public List<Finding> findings() {
-        return DIALOGUES.stream().filter(dialogue -> collected.contains(dialogue.id()))
-                .map(Dialogue::finding).toList();
+        var findings = new java.util.ArrayList<>(DIALOGUES.stream()
+                .filter(dialogue -> collected.contains(dialogue.id())).map(Dialogue::finding).toList());
+        if (collected.contains(AlpsPuzzles.IDENTITY)) {
+            findings.add(new Finding(AlpsPuzzles.IDENTITY, "", "Έγγραφα ταυτότητας",
+                    "Η καρτέλα του William White και η εγγραφή B-14 ανήκουν στο ίδιο πρόσωπο: Richard Red.", false));
+        }
+        if (collected.contains(AlpsPuzzles.LUGGAGE)) {
+            findings.add(new Finding(AlpsPuzzles.LUGGAGE, "", "Δελτίο συμβάντος Κ-17",
+                    "«Θανούσα: Vera Violet. Συμβάν προ πενταετίας. Η τεχνική έκθεση φυλάσσεται χωριστά.»", false));
+        }
+        if (collected.contains("luggage-transfer-slip")) {
+            findings.add(new Finding("luggage-transfer-slip", "", "Απόδειξη παραλαβής φακέλου",
+                    "«Παραλήφθηκε αντίγραφο του φακέλου Κ-17. Κωδικός παραλήπτη: B-14. "
+                            + "Πρωτότυπο: κεντρικό αρχείο.»", false));
+        }
+        return findings;
     }
 
     public Turn act(String id, String evidence, int revision, boolean reconsider) {

@@ -239,6 +239,96 @@ class DemoServerTest {
     }
 
     @Test
+    void soloPhysicalEvidenceCanBeCollectedLuggageFirst() throws Exception {
+        String route = "/api/alps/interrogation?solo";
+        signIn(player, "Ana");
+        post(player, "/alps", "mode=solo");
+
+        assertThat(get(player, route).body()).contains("Ο επιλογέας Επιθεώρηση απαιτεί ανοιχτή βάση", "Η άρθρωση του καπακιού")
+                .doesNotContain("Richard Red", "Vera Violet");
+        assertThat(post(player, route, "puzzle=identity&record=B-14&passenger=birth&archive=birth").statusCode())
+                .isEqualTo(422);
+        String fields = "&passenger=birth,mark,seal&archive=birth,mark,seal";
+        assertThat(post(player, route, "puzzle=identity&record=A-09" + fields).statusCode()).isEqualTo(422);
+        assertThat(post(player, route, "puzzle=identity&record=unknown" + fields).statusCode()).isEqualTo(400);
+        assertThat(post(player, route, move("inspect", 0)).body())
+                .contains("Ο επιλογέας δεν γυρίζει με διπλωμένη βάση.");
+        assertThat(post(player, route, move("brace", 0)).statusCode()).isEqualTo(200);
+        assertThat(post(player, route, move("lift", 1)).statusCode()).isEqualTo(422);
+        assertThat(get(player, route).body()).contains("\"luggageState\":\"SUPPORTED\"").doesNotContain("Vera Violet");
+        assertThat(post(player, route, move("fold", 1)).body()).contains("\"luggageState\":\"TRANSIT\"");
+        assertThat(post(player, route, move("brace", 2)).statusCode()).isEqualTo(200);
+        assertThat(post(player, route, move("inspect", 3)).statusCode()).isEqualTo(200);
+        assertThat(post(player, route, move("transport", 4)).body()).contains("\"luggageState\":\"SUPPORTED\"");
+        assertThat(post(player, route, move("inspect", 5)).statusCode()).isEqualTo(200);
+        assertThat(post(player, route, move("slide", 6)).statusCode()).isEqualTo(200);
+        assertThat(post(player, route, move("lift", 7)).body())
+                .contains("Vera Violet", "Δελτίο συμβάντος Κ-17", "Απόδειξη παραλαβής φακέλου")
+                .doesNotContain("Richard Red", "αδελφός της", "απέκρυψε την ευθύνη");
+        assertThat(post(player, route, "puzzle=identity&record=B-14" + fields).statusCode()).isEqualTo(200);
+        assertThat(post(player, route, "puzzle=identity&record=B-14" + fields).statusCode()).isEqualTo(409);
+        assertThat(get(player, route).body()).contains("Richard Red")
+                .doesNotContain("αδελφός της", "απέκρυψε την ευθύνη")
+                .containsOnlyOnce("\"id\":\"passenger-identity\"").containsOnlyOnce("\"id\":\"luggage-record\"")
+                .containsOnlyOnce("\"id\":\"luggage-transfer-slip\"");
+    }
+
+    @Test
+    void cooperativePhysicalEvidenceRequiresDistinctPlayersAcrossSupportedTeamSizes() throws Exception {
+        String route = "/api/alps/interrogation";
+        for (int size = 2; size <= 4; size++) {
+            try (HttpClient host = newPlayer(); HttpClient reader = newPlayer();
+                 HttpClient third = newPlayer(); HttpClient fourth = newPlayer()) {
+                signIn(host, "Host" + size);
+                signIn(reader, "Reader" + size);
+                post(host, "/teams", "name=Watch" + size);
+                String invite = "code=" + inviteCode(host);
+                post(reader, "/teams", invite);
+                post(host, "/alps", "role=INTERROGATOR");
+                post(reader, "/alps", "role=DETECTIVE");
+                if (size >= 3) {
+                    signIn(third, "Third" + size);
+                    post(third, "/teams", invite);
+                    post(third, "/alps", "role=ANALYST");
+                }
+                if (size == 4) {
+                    signIn(fourth, "Fourth" + size);
+                    post(fourth, "/teams", invite);
+                    post(fourth, "/alps", "role=FORENSICS");
+                }
+                assertThat(post(host, "/alps", "mode=team").statusCode()).isEqualTo(303);
+                assertThat(get(host, route).body()).contains("Ο επιλογέας Επιθεώρηση απαιτεί ανοιχτή βάση").doesNotContain("Η άρθρωση του καπακιού");
+                assertThat(get(reader, route).body()).contains("Η άρθρωση του καπακιού").doesNotContain("Ο επιλογέας Επιθεώρηση απαιτεί ανοιχτή βάση");
+                assertThat(post(player, route, move("brace", 0)).statusCode()).isEqualTo(401);
+                assertThat(post(reader, route, move("brace", 0)).statusCode()).isEqualTo(403);
+                var action = formRequest(route, move("brace", 0));
+                var first = host.sendAsync(action, HttpResponse.BodyHandlers.ofString());
+                var second = host.sendAsync(action, HttpResponse.BodyHandlers.ofString());
+                assertThat(List.of(first.get().statusCode(), second.get().statusCode())).containsExactlyInAnyOrder(200, 409);
+                assertThat(post(host, route, move("slide", 1)).statusCode()).isEqualTo(403);
+                HttpClient examiner = size >= 3 ? third : host;
+                assertThat(post(examiner, route,
+                        "puzzle=identity&record=B-14&passenger=birth,mark,seal&archive=birth,mark,seal").statusCode())
+                        .isEqualTo(200);
+                if (size == 4) {
+                    assertThat(get(fourth, route).body()).contains("Richard Red", "\"luggageState\":\"SUPPORTED\"");
+                }
+                assertThat(post(reader, route, move("inspect", 1)).statusCode()).isEqualTo(403);
+                assertThat(post(host, route, move("inspect", 1)).statusCode()).isEqualTo(200);
+                assertThat(post(reader, route, move("slide", 2)).statusCode()).isEqualTo(200);
+                assertThat(post(reader, route, move("lift", 3)).statusCode()).isEqualTo(200);
+                assertThat(get(host, route).body()).contains("Richard Red", "Vera Violet")
+                        .containsOnlyOnce("\"id\":\"luggage-record\"");
+                assertThat(get(reader, route).body()).contains("Richard Red", "Vera Violet");
+            }
+        }
+    }
+
+    private static String move(String action, int revision) {
+        return "puzzle=luggage&action=" + action + "&revision=" + revision;
+    }
+
+    @Test
     void catalogLinksToTheProtectedMissionAndBack() throws Exception {
         String catalog = get(player, "/").body();
         assertThat(catalog).contains("href=\"/play\"");
