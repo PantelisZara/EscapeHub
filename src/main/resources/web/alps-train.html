@@ -52,7 +52,7 @@
       <div class="train-toolbar">
         <a class="brand catalog-back" href="/">← Αποστολές</a>
         <button id="open-journal" class="train-journal-button" type="button" aria-controls="train-journal"
-                title="Ημερολόγιο έρευνας" aria-label="Ημερολόγιο έρευνας">
+                title="Ημερολόγιο έρευνας" aria-label="Ημερολόγιο έρευνας" aria-expanded="false">
           <svg class="alps-emblem" aria-hidden="true"><use href="#alps-journal"/></svg>
           <span id="journal-unread" class="train-journal-unread" aria-hidden="true" hidden></span>
         </button>
@@ -77,8 +77,56 @@
       </div>
       <form method="dialog"><button class="secondary-button" aria-label="Κλείσιμο">×</button></form>
     </header>
-    <section id="train-belongings" hidden><p>Προσωπικά αντικείμενα και έγγραφα του επιβάτη.</p></section>
-    <section id="train-luggage" hidden><p>Η κλειδωμένη αποσκευή και το περιεχόμενό της.</p></section>
+    <section id="train-belongings" class="physical-panel" hidden>
+      <h3>Δύο ονόματα, ένας επιβάτης</h3>
+      <p>Το γραφείο επιβίβασης έστειλε την καρτέλα του White και τρία πιθανά αντίγραφα
+        από το αρχείο ανανεώσεων. Τα αντίγραφα εμφανίζουν μόνο κωδικό φακέλου για
+        την προστασία των άλλων επιβατών. Σύγκρινε ημερομηνία, ιδιόχειρο σημάδι
+        και σφραγίδα και επίλεξε τα αντίστοιχα πεδία και στα δύο έγγραφα.</p>
+      <div id="alps-documents"></div>
+      <button id="compare-documents" class="return-button" type="button" disabled>Διασταύρωσε τα πεδία</button>
+      <p id="identity-feedback" role="status"></p>
+    </section>
+    <section id="train-luggage" class="physical-panel" hidden>
+      <h3>Θήκη μεταφοράς αρχείου</h3>
+      <p>Η θήκη επιστρέφει αντίγραφα στο αρχείο. Στην εξωτερική ετικέτα
+        υπάρχουν οδηγίες προετοιμασίας και στην πλευρά του δίσκου οδηγίες επιθεώρησης.</p>
+      <p id="luggage-preparation"></p>
+      <p id="luggage-inspection"></p>
+      <p id="luggage-progress" aria-live="polite"></p>
+      <div id="luggage-case" role="group" aria-label="Χειριστήρια θήκης">
+        <svg class="luggage-shell" viewBox="0 0 430 240" preserveAspectRatio="none" aria-hidden="true">
+          <path d="M167 47V32q0-12 12-12h72q12 0 12 12v15"/>
+          <rect x="14" y="46" width="402" height="180" rx="26"/>
+          <path d="M15 100H416M85 47V225M345 47V225"/>
+        </svg>
+        <button type="button" data-action="brace" data-side="preparation">
+          <svg viewBox="0 0 48 36" aria-hidden="true"><path d="M8 29h32M14 28V12h9v16m0-14 12-8 3 4-15 12"/></svg>
+          <span>Άνοιξε τη βάση</span>
+        </button>
+        <button type="button" data-action="inspect" data-side="preparation">
+          <svg viewBox="0 0 48 36" aria-hidden="true"><circle cx="24" cy="18" r="13"/><path d="M21 21l8-8M29 13v6m0-6h-6"/></svg>
+          <span>Επιθεώρηση</span>
+        </button>
+        <button type="button" data-action="slide" data-side="inspection">
+          <svg viewBox="0 0 48 36" aria-hidden="true"><path d="M7 13h34M7 24h34m-10-15 8 9-8 9"/><rect x="14" y="12" width="12" height="13" rx="2"/></svg>
+          <span>Τράβηξε τον δίσκο</span>
+        </button>
+        <button type="button" data-action="fold" data-side="preparation">
+          <svg viewBox="0 0 48 36" aria-hidden="true"><path d="M8 28h32M12 14h23l-9 12m-5-7 5 7h-8"/></svg>
+          <span>Δίπλωσε τη βάση</span>
+        </button>
+        <button type="button" data-action="transport" data-side="preparation">
+          <svg viewBox="0 0 48 36" aria-hidden="true"><circle cx="24" cy="18" r="13"/><path d="M17 18h14m-14-5v10m14-10v10"/></svg>
+          <span>Μεταφορά</span>
+        </button>
+        <button type="button" data-action="lift" data-side="inspection">
+          <svg viewBox="0 0 48 36" aria-hidden="true"><path d="M9 22h30v8H9zM8 21 32 6l5 8-20 8"/></svg>
+          <span>Σήκωσε το καπάκι</span>
+        </button>
+      </div>
+      <p id="luggage-feedback" role="status"></p>
+    </section>
     <section id="train-records" hidden><p>Ψηφιακά αρχεία και χρονολόγιο.</p></section>
     <section id="train-suspects" hidden>
       <details id="interrogation-brief" open>
@@ -110,12 +158,17 @@
         </div>
       </div>
     </section>
-    <section id="train-journal" hidden>
-      <p class="journal-count" id="journal-count"></p>
-      <p id="journal-empty">Δεν έχουν καταγραφεί ευρήματα ακόμη.</p>
-      <ul id="interrogation-findings"></ul>
-      <button id="refresh-interrogation" class="secondary-button" type="button">Ανανέωση ευρημάτων</button>
-    </section>
   </dialog>
+  <aside id="train-journal" aria-labelledby="train-journal-title" hidden>
+    <header class="train-panel-header">
+      <h2 id="train-journal-title">Ημερολόγιο έρευνας</h2>
+      <button id="close-journal" class="secondary-button" type="button" aria-label="Κλείσιμο ημερολογίου">×</button>
+    </header>
+    <p class="journal-count" id="journal-count" aria-live="polite"></p>
+    <p id="journal-empty">Δεν έχουν καταγραφεί ευρήματα ακόμη.</p>
+    <ul id="interrogation-findings"></ul>
+    <p id="journal-sync-status" role="status"></p>
+    <button id="refresh-interrogation" class="secondary-button" type="button">Ανανέωση ευρημάτων</button>
+  </aside>
 </body>
 </html>

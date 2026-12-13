@@ -8,6 +8,7 @@ import gr.escapehub.account.ShiftStore;
 import gr.escapehub.account.TeamRegistry;
 import gr.escapehub.mission.AlpsInvestigation;
 import gr.escapehub.mission.AlpsLobby;
+import gr.escapehub.mission.AlpsPuzzles;
 import gr.escapehub.mission.AlpsLobby.Role;
 import gr.escapehub.mission.ArchivePuzzle;
 import gr.escapehub.mission.MissionDefinition;
@@ -397,7 +398,8 @@ public final class DemoServer implements AutoCloseable {
         }
         AlpsInvestigation investigation;
         List<Role> roles;
-        if ("solo".equals(exchange.getRequestURI().getRawQuery())) {
+        boolean solo = "solo".equals(exchange.getRequestURI().getRawQuery());
+        if (solo) {
             investigation = alpsSolo.get(username);
             roles = List.of(Role.values());
         } else {
@@ -413,29 +415,64 @@ public final class DemoServer implements AutoCloseable {
             roles = lobby == null ? List.of() : lobby.rolesFor(username);
         }
         boolean canAsk = roles.contains(Role.INTERROGATOR);
-        if (investigation == null || roles.isEmpty() || (posting && !canAsk)) {
+        if (investigation == null || roles.isEmpty()) {
             respond(exchange, 403, "text/plain", "Interrogation unavailable");
             return;
         }
+        AlpsPuzzles puzzles = investigation.puzzles(alps);
+        boolean examiner = roles.contains(Role.DETECTIVE);
         AlpsInvestigation.Reply reply = null;
+        String luggageFeedback = "";
         int status = 200;
         if (posting) {
             var form = readForm(exchange);
             if (form == null) {
                 return;
             }
-            int revision;
-            try {
-                revision = Integer.parseInt(form.get("revision"));
-            } catch (NumberFormatException invalidRevision) {
-                respond(exchange, 400, "text/plain", "Invalid interrogation round");
+            if ("identity".equals(form.get("puzzle"))) {
+                status = puzzles.compare(form);
+                investigation.collectPuzzleFinding(AlpsPuzzles.IDENTITY);
+            } else if ("luggage".equals(form.get("puzzle"))) {
+                var move = puzzles.move(form, solo, examiner);
+                status = move.status();
+                luggageFeedback = move.feedback();
+                investigation.collectPuzzleFinding(AlpsPuzzles.LUGGAGE);
+            } else if (form.containsKey("puzzle")) {
+                status = 400;
+            } else if (!canAsk) {
+                respond(exchange, 403, "text/plain", "Interrogation unavailable");
                 return;
+            } else {
+                int revision;
+                try {
+                    revision = Integer.parseInt(form.get("revision"));
+                } catch (NumberFormatException invalidRevision) {
+                    respond(exchange, 400, "text/plain", "Invalid interrogation round");
+                    return;
+                }
+                var turn = investigation.act(form.get("question"), form.getOrDefault("evidence", ""),
+                        revision, "reconsider".equals(form.get("action")));
+                status = turn.status();
+                reply = turn.reply();
             }
-            var turn = investigation.act(form.get("question"), form.getOrDefault("evidence", ""),
-                    revision, "reconsider".equals(form.get("action")));
-            status = turn.status();
-            reply = turn.reply();
         }
+        String preparation = solo || !examiner
+                ? "Η θήκη δεν πρέπει να γείρει όσο προεξέχει ο δίσκος. "
+                + "Ο επιλογέας Επιθεώρηση απαιτεί ανοιχτή βάση. Η βάση διπλώνει μόνο στη Μεταφορά." : "";
+        String inspection = solo || examiner
+                ? "Στη Μεταφορά ο δίσκος συγκρατείται μέσα. "
+                + "Η άρθρωση του καπακιού ελευθερώνεται μόνο όταν ο δίσκος φτάσει στο τέρμα έξω." : "";
+        String documents = AlpsPuzzles.documents().stream().map(document ->
+                "{\"id\":" + Room.quote(document.id()) + ",\"title\":" + Room.quote(document.title())
+                        + ",\"birth\":" + Room.quote(document.birth()) + ",\"mark\":" + Room.quote(document.mark())
+                        + ",\"seal\":" + Room.quote(document.seal()) + "}")
+                .collect(Collectors.joining(","));
+        String physical = "{\"identitySolved\":" + puzzles.solved(AlpsPuzzles.IDENTITY)
+                + ",\"luggageSolved\":" + puzzles.solved(AlpsPuzzles.LUGGAGE)
+                + ",\"luggageState\":" + Room.quote(puzzles.luggageState().name())
+                + ",\"revision\":" + puzzles.revision()
+                + ",\"documents\":[" + documents + "],\"preparation\":" + Room.quote(preparation)
+                + ",\"inspection\":" + Room.quote(inspection) + "}";
         String questions = canAsk ? investigation.questions().stream().map(question ->
                 jsonEntry(question.id(), question.npcId(), question.npc(), "prompt", question.prompt())
                         + ",\"requiresEvidence\":" + question.requiresEvidence()
@@ -450,7 +487,7 @@ public final class DemoServer implements AutoCloseable {
         String answer = reply == null ? "null"
                 : jsonEntry(reply.id(), reply.npcId(), reply.npc(), "statement", reply.statement()) + "}";
         respond(exchange, status, "application/json", "{\"canAsk\":" + canAsk
-                + ",\"questions\":[" + questions + "],\"findings\":[" + findings + "],\"reply\":" + answer + "}");
+                + ",\"physical\":" + physical + ",\"luggageFeedback\":" + Room.quote(luggageFeedback) + ",\"questions\":[" + questions + "],\"findings\":[" + findings + "],\"reply\":" + answer + "}");
     }
 
     private static String jsonEntry(String id, String npcId, String npc, String field, String text) {

@@ -73,7 +73,7 @@ public record MissionDefinition(String id, String title, int minPlayers, int max
         return value.strip();
     }
 
-    public enum PuzzleType { ARCHIVE, SEQUENTIAL, RADIO }
+    public enum PuzzleType { ARCHIVE, SEQUENTIAL, RADIO, COMPARISON }
 
     public record Path(String id, PuzzleType type) { }
 }
