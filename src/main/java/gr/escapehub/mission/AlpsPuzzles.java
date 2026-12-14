@@ -127,6 +127,10 @@ public final class AlpsPuzzles {
         return luggage;
     }
 
+    void recordTransfer() {
+        progress.recordSolved("spiez-transfer");
+    }
+
     public int revision() {
         return revision;
     }

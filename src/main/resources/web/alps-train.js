@@ -372,6 +372,8 @@ async function loadInterrogation(body, quiet = false) {
     if (!response.ok && response.status !== 409 && !puzzleError) throw new Error('Interrogation HTTP ' + response.status);
     const previous = investigation;
     investigation = await response.json();
+    document.querySelector('#alps-terminal').hidden = !investigation.canResearch;
+    document.querySelector('#terminal-role').hidden = investigation.canResearch;
     if (JSON.stringify(previous.physical) !== JSON.stringify(investigation.physical)) {
       renderPhysical(investigation.physical);
     }
@@ -641,7 +643,83 @@ for (const button of luggageControls) {
 }
 
 setInterval(() => {
-  if (!document.hidden && (!journal.hidden || (trainPanel.open && !luggagePanel.hidden))) loadInterrogation(undefined, true);
+  if (!document.hidden && (!journal.hidden || (trainPanel.open && (!luggagePanel.hidden || !suspects.hidden)))) loadInterrogation(undefined, true);
 }, 3000);
+
+const terminalStatus = document.querySelector('#terminal-feedback');
+const terminalWeather = document.querySelector('#terminal-weather');
+const terminalReadings = document.querySelector('#terminal-readings');
+const terminalStation = document.querySelector('#terminal-station');
+let terminalBusy = false;
+
+for (const action of ['search', 'weather', 'transfer', 'archive']) {
+  const form = document.querySelector('#terminal-' + action);
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (terminalBusy) return;
+    terminalBusy = true;
+    const submit = form.querySelector('button');
+    submit.disabled = true;
+    terminalStatus.textContent = 'Αναζήτηση…';
+    const body = new URLSearchParams(new FormData(form));
+    body.set('action', action);
+    try {
+      const response = await fetch(investigationUrl.replace('/interrogation', '/terminal'), {
+        method: 'POST', signal: AbortSignal.timeout(8000),
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body
+      });
+      if (!response.ok) {
+        terminalStatus.textContent = ({
+          403: 'Το τερματικό είναι διαθέσιμο στον Αναλυτή.',
+          409: 'Η έρευνα άλλαξε ή το εύρημα έχει ήδη καταγραφεί.',
+          422: 'Τα στοιχεία δεν ταιριάζουν. Έλεγξε τον σταθμό, την ώρα και τον τύπο παραλαβής.',
+          503: 'Η υπηρεσία δεν είναι διαθέσιμη για αυτή την αναζήτηση. Δοκίμασε ξανά.'
+        })[response.status] || 'Η αναζήτηση δεν ολοκληρώθηκε.';
+        return;
+      }
+      const result = await response.json();
+      const source = result.source === 'live' ? 'Ζωντανή απάντηση' : 'Επαληθευμένο στιγμιότυπο';
+      terminalStatus.textContent = '';
+      if (action === 'search') {
+        terminalStation.replaceChildren(new Option('Επίλεξε σταθμό', ''),
+          ...result.values.map(station => new Option(station.name + ' · ' + station.id, station.id)));
+        terminalWeather.hidden = result.values.length === 0;
+        terminalReadings.hidden = true;
+        document.querySelector('#terminal-station-source').textContent = source;
+        if (terminalWeather.hidden) terminalStatus.textContent = 'Δεν βρέθηκε σταθμός.';
+      } else if (action === 'weather') {
+        if (terminalStation.value !== body.get('station')) return;
+        const rows = [18, 19, 20].map(hour => {
+          const row = document.createElement('tr');
+          const label = document.createElement('label');
+          const radio = document.createElement('input');
+          radio.type = 'radio';
+          radio.name = 'hour';
+          radio.value = String(hour);
+          radio.required = true;
+          radio.setAttribute('form', 'terminal-transfer');
+          label.append(radio, hour + ':00');
+          row.insertCell().append(label);
+          row.insertCell().textContent = result.values[hour].toLocaleString('el-GR');
+          return row;
+        });
+        document.querySelector('#terminal-hours').replaceChildren(...rows);
+        document.querySelector('#terminal-weather-source').textContent = source
+          + ' · Αναδρομική εκτίμηση για την περιοχή. Η παρουσία προσώπου τεκμηριώνεται από το παραστατικό.';
+        terminalReadings.hidden = false;
+      } else {
+        terminalStatus.textContent = 'Τα τεκμήρια καταγράφηκαν στο κοινό ημερολόγιο.';
+        void loadInterrogation(undefined, true);
+      }
+    } catch (error) {
+      terminalStatus.textContent = 'Η επικοινωνία διακόπηκε. Δοκίμασε ξανά.';
+      console.warn('Alps terminal request failed:', error);
+    } finally {
+      submit.disabled = false;
+      terminalBusy = false;
+    }
+  });
+}
+terminalStation.addEventListener('change', () => { terminalReadings.hidden = true; });
 
 loadInterrogation();

@@ -127,7 +127,75 @@
       </div>
       <p id="luggage-feedback" role="status"></p>
     </section>
-    <section id="train-records" hidden><p>Ψηφιακά αρχεία και χρονολόγιο.</p></section>
+    <section id="train-records" class="physical-panel" hidden>
+      <h3>Τερματικό βάρδιας</h3>
+      <p id="terminal-role">Ο Αναλυτής χειρίζεται το τερματικό. Τα ευρήματα εμφανίζονται στο κοινό ημερολόγιο.</p>
+      <div id="alps-terminal" hidden>
+        <details open>
+          <summary>Δελτίο ελεγκτή · LS-07</summary>
+          <p>Μυθοπλαστική βάρδια · 14/02/2025 · Στάση στο σιδηροδρομικό Spiez (8507483).
+            Ώρα άφιξης 19:10 τοπική. Ο ελεγκτής περισυνέλεξε μια θήκη γυαλιών στον διάδρομο
+            του βαγονιού επιβατών. Η επιστροφή καταχωρίστηκε στη στάση.</p>
+          <p>Την ημέρα της διαδρομής, η φανταστική υπηρεσία LS-07 όριζε το σημείο παραλαβής
+            σύμφωνα με το τότε μετεωρολογικό δελτίο της βάρδιας για την ώρα άφιξης.
+            Κάτω από −2 °C, οι παραλαβές γίνονταν στο στεγασμένο γραφείο αντί στην αποβάθρα.
+            Εκεί ο παραλήπτης έδειχνε ταυτότητα και υπέγραφε, ενώ ο ελεγκτής διασταύρωνε
+            όνομα και θέση με τον κατάλογο επιβατών.</p>
+          <p>Στην έρευνα χρησιμοποιείς τη μεταγενέστερη εκτίμηση του Open-Meteo για να εντοπίσεις
+            ποιο είδος παραστατικού να ελέγξεις. Την αυτοπρόσωπη παραλαβή τεκμηριώνει
+            η υπογεγραμμένη απόδειξη του γραφείου.</p>
+        </details>
+        <form id="terminal-search">
+          <label for="station-query">Αναζήτηση σιδηροδρομικού σταθμού</label>
+          <input id="station-query" name="query" required minlength="2" maxlength="45">
+          <button type="submit" class="secondary-button">Αναζήτησε</button>
+        </form>
+        <form id="terminal-weather" hidden>
+          <label for="terminal-station">Σταθμός</label>
+          <select id="terminal-station" name="station" required></select>
+          <button type="submit" class="secondary-button">Δες την ωριαία αναφορά</button>
+        </form>
+        <p id="terminal-station-source"></p>
+        <div id="terminal-readings" hidden>
+          <p id="terminal-weather-source"></p>
+          <table>
+            <caption>14/02/2025 · Europe/Zurich · ωριαία εκτίμηση ERA5-Land</caption>
+            <thead><tr><th scope="col">Ώρα αναφοράς</th><th scope="col">Θερμοκρασία (°C)</th></tr></thead>
+            <tbody id="terminal-hours"></tbody>
+          </table>
+          <form id="terminal-transfer">
+            <fieldset>
+              <legend>Παραστατικά βάρδιας · μυθοπλασία</legend>
+              <label class="terminal-record">
+                <input type="radio" name="record" value="standard-train" required>
+                <span><strong>Δελτίο διαβίβασης</strong><small>Παράδοση αντικειμένου στον ελεγκτή για επιστροφή μέσα στο τρένο.</small></span>
+              </label>
+              <label class="terminal-record">
+                <input type="radio" name="record" value="cold-office">
+                <span><strong>Απόδειξη στεγασμένου γραφείου</strong><small>Παραλαβή με ταυτοποίηση και υπογραφές.</small></span>
+              </label>
+              <label class="terminal-record">
+                <input type="radio" name="record" value="lost-property">
+                <span><strong>Καταχώριση απολεσθέντος</strong><small>Εγγραφή εύρεσης χωρίς στοιχεία παραλήπτη.</small></span>
+              </label>
+            </fieldset>
+            <button type="submit" class="return-button">Διασταύρωσε την παραλαβή</button>
+          </form>
+        </div>
+        <form id="terminal-archive">
+          <label for="terminal-docket">Ευρετήριο κεντρικού αρχείου · μυθοπλασία</label>
+          <select id="terminal-docket" name="docket">
+            <option value="K-17">Κ-17 · Τεχνικά συμβάντα</option>
+          </select>
+          <button type="submit" class="secondary-button">Κατάγραψε τα έγγραφα του φακέλου</button>
+        </form>
+        <p id="terminal-feedback" role="status"></p>
+        <p class="terminal-sources">
+          <a href="https://transport.opendata.ch/docs.html" target="_blank" rel="noopener noreferrer">Swiss Transport</a> ·
+          <a href="https://open-meteo.com/en/docs/historical-weather-api" target="_blank" rel="noopener noreferrer">Open-Meteo</a>
+        </p>
+      </div>
+    </section>
     <section id="train-suspects" hidden>
       <details id="interrogation-brief" open>
         <summary>Σημείωμα υπόθεσης</summary>

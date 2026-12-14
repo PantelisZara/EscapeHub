@@ -25,7 +25,7 @@ the assignments for that run. Leaving the team clears that member's selection an
 participants to the lobby if a run had started.
 
 The lobby state lives in memory. After starting, players can select four carriages. Their panels
-describe the investigation areas. Puzzles and saved progress for this mission follow separately.
+support document comparison, luggage inspection, interrogations and the Analyst terminal.
 The Lighthouse continues to use its existing route and storage.
 
 The scene uses a silent MP4 and a WebP poster as fallback. The carriage outlines share the
@@ -46,8 +46,8 @@ while the train stays in place. Narrow layouts fit all four carriage hotspots ac
 
 Η σήμανση νέας ερώτησης στο βαγόνι προκύπτει από διαθέσιμη ερώτηση του server.
 Οι αντιφάσεις επισημαίνονται μόνο όταν ο server επιστρέψει το αντίστοιχο εύρημα.
-Συλλογή τεκμηρίων από άλλα βαγόνια, πρόοδος γρίφων και ο πλήρης πίνακας τεκμηρίων
-ανήκουν στις επόμενες εργασίες #63–#67.
+Τα έγγραφα, η αποσκευή και το τερματικό καταγράφουν ευρήματα στο ίδιο ημερολόγιο.
+Το χρονολόγιο και ο πλήρης πίνακας τεκμηρίων ανήκουν στις εργασίες #65–#67.
 
 Οι ανακρίσεις έχουν έναν γύρο αρχικών ερωτήσεων ανά πρόσωπο και χωριστό γύρο για
 την παρουσίαση τεκμηρίου. Οι γύροι μοιράζονται το ίδιο ενεργό lobby με τα ευρήματα.

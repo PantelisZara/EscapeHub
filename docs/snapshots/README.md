@@ -7,3 +7,21 @@
 Η διεύθυνση του ανέμου την ώρα της μεγαλύτερης ριπής στο παράθυρο της βάρδιας καθορίζει τη ρύθμιση που δέχεται το Φυλάκιο και το φανάρι. Το demo φορτώνει το snapshot από προεπιλογή. Με ενεργό το `ESCAPEHUB_LIVE_ARCHIVE`, το ωριαίο δελτίο φορτώνεται μία φορά στην εκκίνηση. Ο server χρησιμοποιεί το snapshot όταν η ζωντανή απόκριση αποτυγχάνει ή έχει μη έγκυρα δεδομένα. Η ενσωματωμένη σελίδα αναζήτησης απαιτεί πρόσβαση στο Wikidata.
 
 Το [παλαιότερο snapshot συντεταγμένων](akrotiri-lighthouse.json) κρατά την προέλευση των δεδομένων της πρώτης έκδοσης του γρίφου.
+
+## Spiez · Alpine terminal
+
+Retrieved 2026-12-14. The snapshot resources are in `src/main/resources/data`.
+- [Swiss Transport locations](https://transport.opendata.ch/v1/locations?query=Spiez&type=station)
+  returned station 8507483 and nearby alternatives. WGS84 x is latitude 46.686394
+  and y is longitude 7.680102. [Provider documentation](https://transport.opendata.ch/docs.html).
+- [Open-Meteo ERA5-Land archive](https://archive-api.open-meteo.com/v1/archive?latitude=46.686394&longitude=7.680102&start_date=2025-02-14&end_date=2025-02-14&timezone=Europe%2FZurich&models=era5_land&hourly=temperature_2m)
+  returned hourly temperature at 2 m in °C, in Europe/Zurich (UTC+01:00 on
+  2025-02-14). [Provider documentation and attribution](https://open-meteo.com/en/docs/historical-weather-api).
+
+Use remains subject to each provider's terms. The captured dataset is attributed
+in the terminal. The weather grid represents modelled area conditions. The
+train, procedure and individual records are fictional. Matching live
+temperatures are displayed as live data. Failure or revision of the temperature
+series selects the verified snapshot for the same query. Only an exact Spiez
+station search has an offline station fallback. Use `ESCAPEHUB_ALPS_LIVE=false`
+to exercise offline mode without reaching either provider.

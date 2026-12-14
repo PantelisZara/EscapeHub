@@ -587,3 +587,25 @@ h2 { font-size:36px; }
   #train-journal { inset:auto 0 0; width:100%; max-height:60dvh; }
   body:has(#train-journal:not([hidden])) #train-panel { display:none; }
 }
+
+#alps-terminal:not([hidden]), #alps-terminal form:not([hidden]) { display:grid; gap:.55rem; }
+#alps-terminal details, #alps-terminal form { padding:.65rem; border-inline-start:2px solid #a48b58; }
+#alps-terminal details { background:#213741; }
+#alps-terminal summary { cursor:pointer; color:#f1dbab; }
+#alps-terminal :is(input, select) { min-width:0; width:100%; min-height:2.75rem; }
+#alps-terminal button { justify-self:start; }
+#alps-terminal table { width:100%; border-collapse:collapse; text-align:left; }
+#alps-terminal :is(td, th) { padding:.3rem; border-bottom:1px solid #526771; }
+#alps-terminal p:empty { display:none; }
+.terminal-sources { color:var(--muted); font-size:.85rem; }
+
+
+#alps-terminal input[type="radio"] { width:1rem; height:1rem; min-height:0; accent-color:var(--brass); }
+#alps-terminal td label { display:flex; align-items:center; gap:.55rem; min-height:2.75rem; cursor:pointer; }
+#terminal-transfer fieldset { display:grid; gap:.4rem; margin:0; padding:.45rem; min-width:0; border:0; }
+.terminal-record {
+  display:flex; align-items:center; gap:.7rem; padding:.55rem;
+  border:1px solid #526771; border-radius:.2rem; cursor:pointer;
+}
+.terminal-record small { display:block; color:var(--muted); }
+.terminal-record:has(:checked), #terminal-hours tr:has(:checked) { background:#29454c; }

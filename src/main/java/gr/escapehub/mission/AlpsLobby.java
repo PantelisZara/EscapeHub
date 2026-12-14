@@ -55,6 +55,10 @@ public final class AlpsLobby {
         return Map.copyOf(choices);
     }
 
+    public Object runIdentity() {
+        return assignedRoles;
+    }
+
     public boolean started() {
         return !assignedRoles.isEmpty();
     }
