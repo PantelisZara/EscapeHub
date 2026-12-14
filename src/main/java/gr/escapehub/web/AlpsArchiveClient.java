@@ -100,11 +100,10 @@ final class AlpsArchiveClient {
     }
 
     static String weatherEvidence(Results<Double> result) {
-        String source = result.source().equals("live") ? "ζωντανή απάντηση" : "επαληθευμένο στιγμιότυπο";
-        return "Spiez (8507483), " + DATE + " · " + TRANSFER_HOUR + ":00 " + ZONE + " · "
-                + result.values().get(TRANSFER_HOUR).toString().replace('.', ',') + " °C. "
-                + "Όριο της μυθοπλαστικής διαδικασίας: κάτω από " + COLD_THRESHOLD + " °C. "
-                + "Open-Meteo / ERA5-Land (" + source + "), αναδρομική ωριαία εκτίμηση για την περιοχή.";
+        String source = result.source().equals("live") ? "από την υπηρεσία" : "από αποθηκευμένα δεδομένα";
+        return "Στο Spiez στις " + TRANSFER_HOUR + ":00, η εκτίμηση ήταν "
+                + result.values().get(TRANSFER_HOUR).toString().replace('.', ',') + " °C (Open-Meteo, " + source + "). "
+                + "Στην ιστορία, κάτω από " + COLD_THRESHOLD + " °C οι παραλαβές γίνονταν στο στεγασμένο γραφείο.";
     }
 
     private String fetch(String url) throws IOException {

@@ -11,18 +11,16 @@ public final class AlpsInvestigation {
     public static final String TRANSFER = "spiez-transfer-receipt";
     private static final String WEATHER_ID = "spiez-temperature-context";
     private static final Finding RECEIPT = new Finding(TRANSFER, "", "Δελτίο παραλαβής · Σπιτς",
-            "«14/02/2025, 19:14 CET · Υπόθεση LS-07. Θήκη με γυαλιά που βρέθηκε στον διάδρομο "
-                    + "του βαγονιού επιβατών. Ο Simon Silver παρέδωσε τη θήκη στο στεγασμένο γραφείο του Spiez "
-                    + "για να μη γίνει η παραλαβή στην αποβάθρα. Ο υπάλληλος έλεγξε την ταυτότητα του Vincent Violet "
-                    + "και ο Simon επιβεβαίωσε όνομα και θέση στον κατάλογο. Υπέγραψαν παραλήπτης, υπάλληλος και "
-                    + "ελεγκτής. Το αντίγραφο έμεινε στο γραφείο ως απόδειξη επιστροφής.»", false);
+            "14/02/2025, 19:14 στο Spiez · Παραλαβή LS-07/SPZ. Ο Vincent Violet έδειξε ταυτότητα "
+                    + "και πήρε τη θήκη γυαλιών από το στεγασμένο γραφείο. "
+                    + "Ο Simon Silver έλεγξε το όνομα και τη θέση του. Υπέγραψαν και οι δύο μαζί με τον υπάλληλο.", false);
     private static final List<Finding> ARCHIVE = List.of(
             new Finding("k17-technical-report", "", "Κ-17 · Τεχνική έκθεση",
                     "«Τεχνική υπηρεσία · Έκθεση διερεύνησης. Ο Richard Red υπέγραψε την εντολή συνέχισης, παρότι η γραπτή εισήγηση απαιτούσε "
                             + "διακοπή. Η πραγματογνωμοσύνη συνδέει την απόφαση με το θανατηφόρο συμβάν.»", false),
-            new Finding("k17-register-amendment", "", "Κ-17 · Τροποποίηση μητρώου",
-                    "«Πρωτόκολλο αρχείου · Καταχωρίστηκε αίτημα αντικατάστασης από Richard Red. Στην εγγραφή δημοσίευσης αφαιρέστε "
-                            + "την εντολή συνέχισης και το όνομα του υπογράφοντος.»", false),
+            new Finding("k17-register-amendment", "", "Κ-17 · Αίτημα τροποποίησης μητρώου",
+                    "Ο Richard Red ζήτησε να αφαιρεθούν από τη δημόσια εγγραφή "
+                            + "η εντολή συνέχισης και το όνομα του υπογράφοντος. Το χαρτί καταγράφει μόνο το αίτημα.", false),
             new Finding("k17-next-of-kin", "", "Κ-17 · Γνωστοποίηση συγγενή",
                     "«Υπηρεσία ενημέρωσης · Αντίγραφο επίδοσης. Θανούσα: Vera Violet. Παραλήπτης γνωστοποίησης: "
                             + "Vincent Violet, αδελφός.»", false));
@@ -214,8 +212,21 @@ public final class AlpsInvestigation {
                     "«Παραλήφθηκε αντίγραφο του φακέλου Κ-17. Κωδικός παραλήπτη: B-14. "
                             + "Πρωτότυπο: κεντρικό αρχείο.»", false));
         }
+        if (puzzles != null && puzzles.solved(AlpsPuzzles.TIMELINE)) {
+            findings.add(new Finding(AlpsPuzzles.TIMELINE, "", "Χρονολόγιο βάρδιας",
+                    "19:00 · Κίνηση πόρτας αποσκευών. 19:14 · Παραλαβή LS-07/SPZ στο Spiez. "
+                            + "19:30 · Συνάντηση στον διάδρομο. 19:32 · Συναγερμός. "
+                            + "19:34 · Ο White βρέθηκε πεσμένος δίπλα στις αποσκευές. Ώρα Ελβετίας.", false));
+            findings.add(new Finding("timeline-eyewitness", "", "Κατάθεση συνοδού",
+                    "«Στο Spiez συνόδευσα πίσω στο τρένο τον επιβάτη που είχε μόλις παραλάβει τη θήκη "
+                            + "γυαλιών στο γραφείο (LS-07/SPZ). Αργότερα, δίπλα στις αποσκευές, "
+                            + "είδα τον ίδιο επιβάτη να σπρώχνει τον White. Ειδοποίησα τον ελεγκτή.»", false));
+            findings.add(new Finding("timeline-response", "", "Αναφορά ελεγκτή και πρώτων βοηθειών",
+                    "Ο Simon Silver βρήκε τον White στον διάδρομο δίπλα στις αποσκευές. "
+                            + "Σύμφωνα με τις πρώτες βοήθειες, το τραύμα στο κεφάλι ταιριάζει με πτώση.", false));
+        }
         if (collected.contains(TRANSFER)) {
-            findings.add(new Finding(WEATHER_ID, "", "Spiez · Ωριαία θερμοκρασία", weatherEvidence, false));
+            findings.add(new Finding(WEATHER_ID, "", "Θερμοκρασία στο Spiez", weatherEvidence, false));
             findings.add(RECEIPT);
         }
         ARCHIVE.stream().filter(finding -> collected.contains(finding.id())).forEach(findings::add);

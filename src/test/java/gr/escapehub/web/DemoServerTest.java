@@ -105,10 +105,10 @@ class DemoServerTest {
         assertThat(get(player, "/alps").headers().firstValue("Location")).contains("/login");
         signIn(player, "Ana");
         assertThat(post(player, "/alps", "role=DETECTIVE").statusCode()).isEqualTo(403);
-        assertThat(get(player, "/alps?solo").body()).doesNotContain("Η έρευνα ξεκίνησε", "train-carriages");
+        assertThat(get(player, "/alps?solo").body()).doesNotContain("Ρόλοι:", "train-carriages");
         assertThat(post(player, "/alps", "mode=solo").headers().firstValue("Location")).contains("/alps?solo");
         assertThat(get(player, "/alps?solo").body()).contains(
-                "Η έρευνα ξεκίνησε", "Ντετέκτιβ", "Ανακριτής", "Αναλυτής", "Αρχειοθέτης",
+                "Ρόλοι:", "Ντετέκτιβ", "Ανακριτής", "Αναλυτής", "Αρχειοθέτης",
                 "train-carriages", "/alps-train.mp4");
         assertThat(post(player, "/teams", "name=Watch").statusCode()).isEqualTo(303);
         assertThat(get(player, "/teams").body()).contains("href=\"/\">Αποστολές</a>");
@@ -117,7 +117,7 @@ class DemoServerTest {
             signIn(outsider, "Other");
             assertThat(post(partner, "/teams", "code=" + inviteCode(player)).statusCode()).isEqualTo(303);
             assertThat(get(outsider, "/alps").body()).doesNotContain("Watch");
-            assertThat(get(outsider, "/alps?solo").body()).doesNotContain("Η έρευνα ξεκίνησε");
+            assertThat(get(outsider, "/alps?solo").body()).doesNotContain("Ρόλοι:");
             assertThat(post(partner, "/alps", "mode=team").statusCode()).isEqualTo(403);
             assertThat(post(player, "/alps", "mode=team").statusCode()).isEqualTo(409);
 
@@ -130,7 +130,7 @@ class DemoServerTest {
             HttpClient remaining = firstStatus == 409 ? player : partner;
             assertThat(post(remaining, "/alps", "role=ANALYST").statusCode()).isEqualTo(303);
             assertThat(post(player, "/alps", "mode=team").statusCode()).isEqualTo(303);
-            assertThat(get(partner, "/alps").body()).contains("Η έρευνα ξεκίνησε", "train-carriages");
+            assertThat(get(partner, "/alps").body()).contains("Ρόλοι:", "train-carriages");
             assertThat(post(outsider, "/alps", "mode=team").statusCode()).isEqualTo(403);
         }
     }
@@ -244,7 +244,7 @@ class DemoServerTest {
         signIn(player, "Ana");
         post(player, "/alps", "mode=solo");
 
-        assertThat(get(player, route).body()).contains("Ο επιλογέας Επιθεώρηση απαιτεί ανοιχτή βάση", "Η άρθρωση του καπακιού")
+        assertThat(get(player, route).body()).contains("Η Επιθεώρηση θέλει ανοιχτή βάση", "Το καπάκι ανοίγει όταν ο δίσκος βγει μέχρι τέρμα")
                 .doesNotContain("Richard Red", "Vera Violet");
         assertThat(post(player, route, "puzzle=identity&record=B-14&passenger=birth&archive=birth").statusCode())
                 .isEqualTo(422);
@@ -297,8 +297,8 @@ class DemoServerTest {
                     post(fourth, "/alps", "role=FORENSICS");
                 }
                 assertThat(post(host, "/alps", "mode=team").statusCode()).isEqualTo(303);
-                assertThat(get(host, route).body()).contains("Ο επιλογέας Επιθεώρηση απαιτεί ανοιχτή βάση").doesNotContain("Η άρθρωση του καπακιού");
-                assertThat(get(reader, route).body()).contains("Η άρθρωση του καπακιού").doesNotContain("Ο επιλογέας Επιθεώρηση απαιτεί ανοιχτή βάση");
+                assertThat(get(host, route).body()).contains("Η Επιθεώρηση θέλει ανοιχτή βάση").doesNotContain("Το καπάκι ανοίγει όταν ο δίσκος βγει μέχρι τέρμα");
+                assertThat(get(reader, route).body()).contains("Το καπάκι ανοίγει όταν ο δίσκος βγει μέχρι τέρμα").doesNotContain("Η Επιθεώρηση θέλει ανοιχτή βάση");
                 assertThat(post(player, route, move("brace", 0)).statusCode()).isEqualTo(401);
                 assertThat(post(reader, route, move("brace", 0)).statusCode()).isEqualTo(403);
                 var action = formRequest(route, move("brace", 0));
@@ -322,6 +322,32 @@ class DemoServerTest {
                 assertThat(get(reader, route).body()).contains("Richard Red", "Vera Violet");
             }
         }
+    }
+
+    private static final String TIMELINE_ORDER = "timeline-door,timeline-stop,timeline-encounter,timeline-alarm";
+
+    @Test
+    void soloTimelineValidatesFourUniqueCardsAndAllowsRetry() throws Exception {
+        String route = "/api/alps/interrogation?solo";
+        String action = "puzzle=timeline&order=";
+        assertThat(post(player, route, action + TIMELINE_ORDER).statusCode()).isEqualTo(401);
+        signIn(player, "SoloArchivist");
+        post(player, "/alps", "mode=solo");
+
+        for (String invalid : List.of("timeline-door,timeline-stop,timeline-alarm",
+                TIMELINE_ORDER.replace("timeline-stop", "timeline-door"),
+                TIMELINE_ORDER.replace("timeline-stop", "passenger-identity"))) {
+            assertThat(post(player, route, action + invalid).statusCode()).isEqualTo(400);
+        }
+        assertThat(post(player, route,
+                action + "timeline-door,timeline-stop,timeline-alarm,timeline-encounter").statusCode()).isEqualTo(422);
+        assertThat(get(player, route).body()).doesNotContain("timeline-eyewitness", "19:30");
+        var solved = post(player, route, action + TIMELINE_ORDER);
+        assertThat(solved.statusCode()).isEqualTo(200);
+        assertThat(solved.body()).contains("LS-07/SPZ", "timeline-response")
+                .doesNotContain("Vincent Violet, αδελφός");
+        assertThat(post(player, route, action + TIMELINE_ORDER).statusCode()).isEqualTo(409);
+        assertThat(get(player, route).body()).containsOnlyOnce("\"id\":\"timeline-eyewitness\"");
     }
 
     private static String move(String action, int revision) {
@@ -348,8 +374,8 @@ class DemoServerTest {
         assertThat(post(player, terminal, transfer).statusCode()).isEqualTo(200);
         assertThat(post(player, terminal, transfer).statusCode()).isEqualTo(409);
         assertThat(get(player, questions).body()).containsOnlyOnce("\"id\":\"spiez-transfer-receipt\"")
-                .contains("Spiez (8507483)", "2025-02-14", "19:00 Europe/Zurich", "-3,1 °C", "κάτω από -2 °C",
-                        "Open-Meteo / ERA5-Land (επαληθευμένο στιγμιότυπο)")
+                .contains("Στο Spiez στις 19:00", "14/02/2025", "-3,1 °C", "κάτω από -2 °C",
+                        "Open-Meteo, από αποθηκευμένα δεδομένα")
                 .doesNotContain("vincent-spiez", "\"contradiction\":true");
         post(player, questions, "question=vincent&revision=0");
         assertThat(post(player, questions, "question=vincent-spiez&revision=0&evidence=spiez-temperature-context").body())
@@ -394,8 +420,15 @@ class DemoServerTest {
             assertThat(post(player, terminal, "action=transfer&hour=19&record=cold-office").statusCode()).isEqualTo(200);
             var team = teamSize == 2 ? List.of(player, partner)
                     : teamSize == 3 ? List.of(player, partner, detective) : List.of(player, partner, detective, archivist);
+            HttpClient timelineOwner = teamSize == 4 ? archivist : teamSize == 3 ? player : partner;
+            HttpClient otherRole = timelineOwner == player ? partner : player;
+            String timeline = "puzzle=timeline&order=" + TIMELINE_ORDER;
+            assertThat(post(outsider, questions, timeline).statusCode()).isEqualTo(403);
+            assertThat(post(otherRole, questions, timeline).statusCode()).isEqualTo(403);
+            assertThat(post(timelineOwner, questions, timeline).statusCode()).isEqualTo(200);
             for (HttpClient member : team) {
-                assertThat(get(member, questions).body()).contains("k17-technical-report", "spiez-transfer-receipt");
+                assertThat(get(member, questions).body()).contains("k17-technical-report", "spiez-transfer-receipt")
+                        .containsOnlyOnce("\"id\":\"timeline-reconstruction\"");
             }
             assertThat(get(outsider, questions).statusCode()).isEqualTo(403);
         }
