@@ -329,6 +329,123 @@ class DemoServerTest {
     }
 
     @Test
+    void alibiNeedsTheVerifiedReceiptAndCanRecoverFromAnIrrelevantFinding() throws Exception {
+        String terminal = "/api/alps/terminal?solo";
+        String questions = "/api/alps/interrogation?solo";
+        String transfer = "action=transfer&hour=19&record=cold-office";
+        signIn(player, "Ana");
+        post(player, "/alps", "mode=solo");
+
+        assertThat(post(player, terminal, "action=archive&docket=K-17").statusCode()).isEqualTo(200);
+        assertThat(get(player, questions).body()).contains("k17-technical-report", "k17-register-amendment", "k17-next-of-kin");
+        assertThat(post(player, terminal, transfer).statusCode()).isEqualTo(409);
+        assertThat(post(player, terminal, "action=weather&station=8507483").statusCode()).isEqualTo(422);
+        assertThat(post(player, terminal, "action=search&query=Spiez").body()).contains("8507483", "8576333");
+        assertThat(post(player, terminal, "action=weather&station=8576333").statusCode()).isEqualTo(422);
+        assertThat(post(player, terminal, "action=weather&station=8507483").body()).contains("-3.1");
+        assertThat(post(player, terminal, transfer.replace("hour=19", "hour=20")).statusCode()).isEqualTo(422);
+        assertThat(post(player, terminal, transfer + "&temperature=-3.1").statusCode()).isEqualTo(400);
+        assertThat(post(player, terminal, transfer).statusCode()).isEqualTo(200);
+        assertThat(post(player, terminal, transfer).statusCode()).isEqualTo(409);
+        assertThat(get(player, questions).body()).containsOnlyOnce("\"id\":\"spiez-transfer-receipt\"")
+                .contains("Spiez (8507483)", "2025-02-14", "19:00 Europe/Zurich", "-3,1 °C", "κάτω από -2 °C",
+                        "Open-Meteo / ERA5-Land (επαληθευμένο στιγμιότυπο)")
+                .doesNotContain("vincent-spiez", "\"contradiction\":true");
+        post(player, questions, "question=vincent&revision=0");
+        assertThat(post(player, questions, "question=vincent-spiez&revision=0&evidence=spiez-temperature-context").body())
+                .contains("δεν δείχνει ότι σηκώθηκα").doesNotContain("\"contradiction\":true");
+        post(player, questions, "question=vincent-spiez&revision=1&action=reconsider");
+        assertThat(post(player, questions, "question=vincent-spiez&revision=2&evidence=spiez-transfer-receipt").body())
+                .contains("Βγήκα για τα γυαλιά μου.").containsOnlyOnce("\"contradiction\":true");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"2", "3", "4"})
+    void onlyAnalystCanAcquireTerminalFindingsAndOtherTeamsCannotReadThem(int teamSize) throws Exception {
+        String terminal = "/api/alps/terminal";
+        String questions = "/api/alps/interrogation";
+        signIn(player, "Analyst");
+        post(player, "/teams", "name=Research");
+        try (HttpClient partner = newPlayer(); HttpClient outsider = newPlayer();
+             HttpClient detective = newPlayer(); HttpClient archivist = newPlayer()) {
+            signIn(partner, "Interrogator");
+            signIn(outsider, "Outsider");
+            String invite = "code=" + inviteCode(player);
+            post(partner, "/teams", invite);
+            post(player, "/alps", "role=ANALYST");
+            post(partner, "/alps", "role=INTERROGATOR");
+            if (teamSize >= 3) {
+                signIn(detective, "Detective");
+                post(detective, "/teams", invite);
+                post(detective, "/alps", "role=DETECTIVE");
+            }
+            if (teamSize == 4) {
+                signIn(archivist, "Archivist");
+                post(archivist, "/teams", invite);
+                post(archivist, "/alps", "role=FORENSICS");
+            }
+            assertThat(post(player, "/alps", "mode=team").statusCode()).isEqualTo(303);
+
+            assertThat(post(partner, terminal, "action=search&query=Spiez").statusCode()).isEqualTo(403);
+            assertThat(post(outsider, terminal, "action=archive&docket=K-17").statusCode()).isEqualTo(403);
+            assertThat(post(player, terminal, "action=archive&docket=K-17").statusCode()).isEqualTo(200);
+            assertThat(post(player, terminal, "action=search&query=Spiez").statusCode()).isEqualTo(200);
+            assertThat(post(player, terminal, "action=weather&station=8507483").statusCode()).isEqualTo(200);
+            assertThat(post(player, terminal, "action=transfer&hour=19&record=cold-office").statusCode()).isEqualTo(200);
+            var team = teamSize == 2 ? List.of(player, partner)
+                    : teamSize == 3 ? List.of(player, partner, detective) : List.of(player, partner, detective, archivist);
+            for (HttpClient member : team) {
+                assertThat(get(member, questions).body()).contains("k17-technical-report", "spiez-transfer-receipt");
+            }
+            assertThat(get(outsider, questions).statusCode()).isEqualTo(403);
+        }
+    }
+
+    @Test
+    void delayedStationLookupDoesNotHoldTheGameLockAndCannotOutliveSignOut() throws Exception {
+        var requested = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var delayed = new AlpsArchiveClient(true, url -> {
+            requested.countDown();
+            try {
+                if (!release.await(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                    throw new IOException("Test did not release station request");
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IOException(interrupted);
+            }
+            throw new java.net.SocketTimeoutException();
+        });
+        server.close();
+        server = new DemoServer(0, temporaryDirectory.resolve("delayed.db"), delayed);
+        server.start();
+        signIn(player, "Analyst");
+        post(player, "/teams", "name=Slow");
+        try (HttpClient partner = newPlayer()) {
+            signIn(partner, "Interrogator");
+            post(partner, "/teams", "code=" + inviteCode(player));
+            post(player, "/alps", "role=ANALYST");
+            post(partner, "/alps", "role=INTERROGATOR");
+            post(player, "/alps", "mode=team");
+            var pending = player.sendAsync(formRequest("/api/alps/terminal", "action=search&query=Spiez"),
+                    HttpResponse.BodyHandlers.ofString());
+            try {
+                assertThat(requested.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                assertThat(post(partner, "/api/alps/interrogation", "question=vincent&revision=0").statusCode())
+                        .isEqualTo(200);
+                assertThat(post(player, "/logout", "confirm=yes").statusCode()).isEqualTo(303);
+            } finally {
+                release.countDown();
+            }
+            assertThat(pending.get().statusCode()).isEqualTo(409);
+            signIn(player, "Analyst");
+            assertThat(post(player, "/api/alps/terminal", "action=weather&station=8507483").statusCode())
+                    .isEqualTo(422);
+        }
+    }
+
+    @Test
     void catalogLinksToTheProtectedMissionAndBack() throws Exception {
         String catalog = get(player, "/").body();
         assertThat(catalog).contains("href=\"/play\"");

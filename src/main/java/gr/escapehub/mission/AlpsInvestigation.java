@@ -8,6 +8,25 @@ import java.util.Map;
 import java.util.Set;
 
 public final class AlpsInvestigation {
+    public static final String TRANSFER = "spiez-transfer-receipt";
+    private static final String WEATHER_ID = "spiez-temperature-context";
+    private static final Finding RECEIPT = new Finding(TRANSFER, "", "Δελτίο παραλαβής · Σπιτς",
+            "«14/02/2025, 19:14 CET · Υπόθεση LS-07. Θήκη με γυαλιά που βρέθηκε στον διάδρομο "
+                    + "του βαγονιού επιβατών. Ο Simon Silver παρέδωσε τη θήκη στο στεγασμένο γραφείο του Spiez "
+                    + "για να μη γίνει η παραλαβή στην αποβάθρα. Ο υπάλληλος έλεγξε την ταυτότητα του Vincent Violet "
+                    + "και ο Simon επιβεβαίωσε όνομα και θέση στον κατάλογο. Υπέγραψαν παραλήπτης, υπάλληλος και "
+                    + "ελεγκτής. Το αντίγραφο έμεινε στο γραφείο ως απόδειξη επιστροφής.»", false);
+    private static final List<Finding> ARCHIVE = List.of(
+            new Finding("k17-technical-report", "", "Κ-17 · Τεχνική έκθεση",
+                    "«Τεχνική υπηρεσία · Έκθεση διερεύνησης. Ο Richard Red υπέγραψε την εντολή συνέχισης, παρότι η γραπτή εισήγηση απαιτούσε "
+                            + "διακοπή. Η πραγματογνωμοσύνη συνδέει την απόφαση με το θανατηφόρο συμβάν.»", false),
+            new Finding("k17-register-amendment", "", "Κ-17 · Τροποποίηση μητρώου",
+                    "«Πρωτόκολλο αρχείου · Καταχωρίστηκε αίτημα αντικατάστασης από Richard Red. Στην εγγραφή δημοσίευσης αφαιρέστε "
+                            + "την εντολή συνέχισης και το όνομα του υπογράφοντος.»", false),
+            new Finding("k17-next-of-kin", "", "Κ-17 · Γνωστοποίηση συγγενή",
+                    "«Υπηρεσία ενημέρωσης · Αντίγραφο επίδοσης. Θανούσα: Vera Violet. Παραλήπτης γνωστοποίησης: "
+                            + "Vincent Violet, αδελφός.»", false));
+
     private static final List<Dialogue> DIALOGUES = List.of(
             equivalent("bruce-sightline", Npc.BRUCE, "Τι έβλεπες από τη θέση σου μετά την αναχώρηση;",
                     "Από το τραπεζάκι δίπλα στο παράθυρο είδα τον White να πηγαίνει προς τις αποσκευές."),
@@ -47,7 +66,10 @@ public final class AlpsInvestigation {
                     "Σημειώνω τα έκτακτα περιστατικά της βάρδιας."),
             new Dialogue("simon-access", Npc.SIMON, "Τι απαντάς στη μαρτυρία για την πόρτα των αποσκευών;",
                     "Του άνοιξα για ένα φάρμακο που ξέχασε στη βαλίτσα του. Δεν το σημείωσα στο βιβλίο βάρδιας.",
-                    "clara", true));
+                    "clara", true),
+            new Dialogue("vincent-spiez", Npc.VINCENT, "Τι συνέβη στη στάση του Σπιτς;",
+                    "Βγήκα για τα γυαλιά μου. Ο Simon μού είπε να τα πάρω από το γραφείο και να υπογράψω. "
+                            + "Ύστερα γύρισα στη θέση μου.", TRANSFER, true));
 
     private AlpsPuzzles puzzles;
 
@@ -71,6 +93,36 @@ public final class AlpsInvestigation {
                 collected.add("luggage-transfer-slip");
             }
         }
+    }
+
+    private boolean stationVerified;
+    private String weatherEvidence;
+
+    public void verifyStation() {
+        stationVerified = true;
+    }
+
+    public boolean stationVerified() {
+        return stationVerified;
+    }
+
+    public void verifyWeather(String evidence) {
+        if (!collected.contains(TRANSFER)) {
+            weatherEvidence = evidence;
+        }
+    }
+
+    public boolean acquireTransfer(MissionDefinition mission) {
+        if (weatherEvidence == null || !collected.add(TRANSFER)) {
+            return false;
+        }
+        collected.add(WEATHER_ID);
+        puzzles(mission).recordTransfer();
+        return true;
+    }
+
+    public void acquireArchive() {
+        ARCHIVE.forEach(finding -> collected.add(finding.id()));
     }
 
     private final Set<String> collected = new LinkedHashSet<>();
@@ -162,6 +214,11 @@ public final class AlpsInvestigation {
                     "«Παραλήφθηκε αντίγραφο του φακέλου Κ-17. Κωδικός παραλήπτη: B-14. "
                             + "Πρωτότυπο: κεντρικό αρχείο.»", false));
         }
+        if (collected.contains(TRANSFER)) {
+            findings.add(new Finding(WEATHER_ID, "", "Spiez · Ωριαία θερμοκρασία", weatherEvidence, false));
+            findings.add(RECEIPT);
+        }
+        ARCHIVE.stream().filter(finding -> collected.contains(finding.id())).forEach(findings::add);
         return findings;
     }
 
@@ -189,7 +246,9 @@ public final class AlpsInvestigation {
         }
         asked.add(id);
         rounds.put(dialogue.roundId(), new Round(revision + 1, !awarded, awarded, id));
-        String answer = relevant ? dialogue.statement() : "Η κατάθεση αυτή δεν λέει ποιος ξεκλείδωσε την πόρτα.";
+        String answer = relevant ? dialogue.statement() : dialogue.npc() == Npc.VINCENT
+                ? "Αυτό το τεκμήριο δεν δείχνει ότι σηκώθηκα από τη θέση μου."
+                : "Η κατάθεση αυτή δεν λέει ποιος ξεκλείδωσε την πόρτα.";
         return new Turn(200, new Reply(id, dialogue.npc().id, dialogue.npc().displayName, answer));
     }
 

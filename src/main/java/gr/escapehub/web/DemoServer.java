@@ -64,6 +64,8 @@ public final class DemoServer implements AutoCloseable {
             Map.entry("/fonts/GFSNeohellenic.ttf", "fonts/GFSNeohellenic.ttf"));
     private final HttpServer server;
     private final ArchiveWeather weather;
+    private final AlpsArchiveClient alpsArchive;
+    private static final com.google.gson.Gson TERMINAL_JSON = new com.google.gson.Gson();
     private final MissionDefinition lighthouse;
     private final MissionDefinition alps;
     private final Map<String, AlpsLobby> alpsTeams = new HashMap<>();
@@ -79,14 +81,21 @@ public final class DemoServer implements AutoCloseable {
     private final ShiftStore shifts;
 
     public DemoServer(int port) throws IOException {
-        this("127.0.0.1", port, ArchiveWeather.snapshot(), databaseFile(), legacyAccountFile());
+        this("127.0.0.1", port, ArchiveWeather.snapshot(), databaseFile(), legacyAccountFile(), new AlpsArchiveClient(false));
     }
 
     DemoServer(int port, Path databaseFile) throws IOException {
-        this("127.0.0.1", port, ArchiveWeather.snapshot(), databaseFile, databaseFile.resolveSibling("accounts.tsv"));
+        this("127.0.0.1", port, ArchiveWeather.snapshot(), databaseFile, databaseFile.resolveSibling("accounts.tsv"),
+                new AlpsArchiveClient(false));
     }
 
-    private DemoServer(String bindAddress, int port, ArchiveWeather weather, Path databaseFile, Path legacyFile)
+    DemoServer(int port, Path databaseFile, AlpsArchiveClient alpsArchive) throws IOException {
+        this("127.0.0.1", port, ArchiveWeather.snapshot(), databaseFile,
+                databaseFile.resolveSibling("accounts.tsv"), alpsArchive);
+    }
+
+    private DemoServer(String bindAddress, int port, ArchiveWeather weather, Path databaseFile, Path legacyFile,
+                       AlpsArchiveClient alpsArchive)
             throws IOException {
         var catalog = loadMissionCatalog();
         lighthouse = catalog.get("lighthouse");
@@ -103,6 +112,7 @@ public final class DemoServer implements AutoCloseable {
         teams = new TeamRegistry(accounts);
         shifts = new ShiftStore(accounts);
         this.weather = weather;
+        this.alpsArchive = alpsArchive;
         server = HttpServer.create(new InetSocketAddress(bindAddress, port), 0);
         server.setExecutor(executor);
         server.createContext("/", this::handle);
@@ -146,7 +156,8 @@ public final class DemoServer implements AutoCloseable {
         boolean liveArchive = Boolean.parseBoolean(System.getenv("ESCAPEHUB_LIVE_ARCHIVE"));
         ArchiveWeather weather = ArchiveWeather.load(liveArchive);
         DemoServer demo = new DemoServer(bindAddress, args.length == 0 ? 8080 : Integer.parseInt(args[0]),
-                weather, databaseFile(), legacyAccountFile());
+                weather, databaseFile(), legacyAccountFile(),
+                new AlpsArchiveClient(!"false".equalsIgnoreCase(System.getenv("ESCAPEHUB_ALPS_LIVE"))));
         Runtime.getRuntime().addShutdownHook(new Thread(demo::close));
         demo.start();
         System.out.println("EscapeHub: " + demo.url());
@@ -169,6 +180,8 @@ public final class DemoServer implements AutoCloseable {
                 teamsPage(exchange, method);
             } else if (path.equals("/alps")) {
                 alpsPage(exchange, method);
+            } else if (path.equals("/api/alps/terminal")) {
+                alpsTerminal(exchange, method);
             } else if (path.equals("/api/alps/interrogation")) {
                 alpsInterrogation(exchange, method);
             } else if (path.equals("/api/room")) {
@@ -385,6 +398,97 @@ public final class DemoServer implements AutoCloseable {
         redirect(exchange, "/alps");
     }
 
+    private record TerminalRun(String player, AlpsInvestigation investigation, Object runIdentity) { }
+
+    private TerminalRun analystRun(HttpExchange exchange) throws IOException {
+        String username = signedInUsername(exchange);
+        if (username == null) {
+            return null;
+        }
+        if ("solo".equals(exchange.getRequestURI().getRawQuery())) {
+            AlpsInvestigation investigation = alpsSolo.get(username);
+            return investigation == null ? null : new TerminalRun(username, investigation, investigation);
+        }
+        var team = teams.forMember(username);
+        AlpsLobby lobby = team.map(member -> alpsTeams.get(member.code())).orElse(null);
+        return lobby != null && lobby.rolesFor(username).contains(Role.ANALYST)
+                ? new TerminalRun(username, lobby.investigation(), lobby.runIdentity()) : null;
+    }
+
+    private void alpsTerminal(HttpExchange exchange, String method) throws IOException {
+        if (!"POST".equals(method)) {
+            methodNotAllowed(exchange, "POST");
+            return;
+        }
+        var form = readForm(exchange);
+        if (form == null) {
+            return;
+        }
+        String action = form.getOrDefault("action", "");
+        TerminalRun run;
+        synchronized (this) {
+            run = analystRun(exchange);
+            if (run == null) {
+                respond(exchange, 403, "text/plain", "Analyst role required");
+                return;
+            }
+            if ("archive".equals(action) && form.equals(Map.of("action", "archive", "docket", "K-17"))) {
+                run.investigation().acquireArchive();
+                respond(exchange, 200, "application/json", "{}");
+                return;
+            }
+            if ("transfer".equals(action) && form.keySet().equals(Set.of("action", "hour", "record"))) {
+                int status = !alpsArchive.correctTransfer(form.get("hour"), form.get("record"))
+                        ? 422 : run.investigation().acquireTransfer(alps) ? 200 : 409;
+                respond(exchange, status, "application/json", "{}");
+                return;
+            }
+            if ("weather".equals(action) && (!form.equals(Map.of("action", "weather", "station", AlpsArchiveClient.STATION_ID))
+                    || !run.investigation().stationVerified())) {
+                respond(exchange, 422, "application/json", "{}");
+                return;
+            }
+        }
+
+        Object result;
+        boolean verifiedStation = false;
+        String weatherEvidence = null;
+        try {
+            if ("search".equals(action) && form.keySet().equals(Set.of("action", "query"))
+                    && form.get("query").strip().matches("[\\p{L}0-9 ,.'-]{2,45}")) {
+                var stations = alpsArchive.lookup(form.get("query").strip());
+                verifiedStation = stations.values().stream().anyMatch(alpsArchive::canonical);
+                result = stations;
+            } else if ("weather".equals(action)) {
+                var weatherResult = alpsArchive.weather(alpsArchive.canonicalStation());
+                weatherEvidence = AlpsArchiveClient.weatherEvidence(weatherResult);
+                result = weatherResult;
+            } else {
+                respond(exchange, 400, "application/json", "{}");
+                return;
+            }
+        } catch (IOException unavailable) {
+            respond(exchange, 503, "application/json", "{}");
+            return;
+        }
+
+        synchronized (this) {
+            TerminalRun current = analystRun(exchange);
+            if (current == null || !current.player().equals(run.player())
+                    || current.runIdentity() != run.runIdentity()) {
+                respond(exchange, 409, "application/json", "{}");
+                return;
+            }
+            if (verifiedStation) {
+                current.investigation().verifyStation();
+            }
+            if (weatherEvidence != null) {
+                current.investigation().verifyWeather(weatherEvidence);
+            }
+        }
+        respond(exchange, 200, "application/json", TERMINAL_JSON.toJson(result));
+    }
+
     private synchronized void alpsInterrogation(HttpExchange exchange, String method) throws IOException {
         boolean posting = method.equals("POST");
         if (!posting && !method.equals("GET")) {
@@ -487,7 +591,7 @@ public final class DemoServer implements AutoCloseable {
         String answer = reply == null ? "null"
                 : jsonEntry(reply.id(), reply.npcId(), reply.npc(), "statement", reply.statement()) + "}";
         respond(exchange, status, "application/json", "{\"canAsk\":" + canAsk
-                + ",\"physical\":" + physical + ",\"luggageFeedback\":" + Room.quote(luggageFeedback) + ",\"questions\":[" + questions + "],\"findings\":[" + findings + "],\"reply\":" + answer + "}");
+                + ",\"canResearch\":" + roles.contains(Role.ANALYST) + ",\"physical\":" + physical + ",\"luggageFeedback\":" + Room.quote(luggageFeedback) + ",\"questions\":[" + questions + "],\"findings\":[" + findings + "],\"reply\":" + answer + "}");
     }
 
     private static String jsonEntry(String id, String npcId, String npc, String field, String text) {
