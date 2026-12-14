@@ -33,7 +33,7 @@ class AlpsArchiveClientTest {
         var weather = client.weather(client.canonicalStation());
         assertThat(weather.source()).isEqualTo("live");
         assertThat(weather.values().get(19)).isEqualTo(-3.1);
-        assertThat(AlpsArchiveClient.weatherEvidence(weather)).contains("ζωντανή απάντηση", "-3,1 °C");
+        assertThat(AlpsArchiveClient.weatherEvidence(weather)).contains("Open-Meteo, από την υπηρεσία", "-3,1 °C");
         assertThat(client.lookup("Spiez")).isEqualTo(stations);
         assertThat(client.weather(client.canonicalStation())).isEqualTo(weather);
         assertThat(requests).hasValue(2);

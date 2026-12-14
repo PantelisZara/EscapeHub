@@ -391,7 +391,7 @@ public final class DemoServer implements AutoCloseable {
         boolean accepted = start ? lobby != null && lobby.start(username, alps) : lobby.select(username, role, alps);
         if (!accepted) {
             showAlpsLobby(exchange, 409, teamLobbyPanel(team, username),
-                    start ? "Χρειάζονται τουλάχιστον δύο μέλη με επιλεγμένο ρόλο."
+                    start ? "Δύο παίκτες πρέπει πρώτα να διαλέξουν ρόλο."
                             : "Ο ρόλος ή η θέση δεν είναι διαθέσιμα.");
             return;
         }
@@ -525,6 +525,7 @@ public final class DemoServer implements AutoCloseable {
         }
         AlpsPuzzles puzzles = investigation.puzzles(alps);
         boolean examiner = roles.contains(Role.DETECTIVE);
+        boolean canArrange = roles.contains(Role.FORENSICS);
         AlpsInvestigation.Reply reply = null;
         String luggageFeedback = "";
         int status = 200;
@@ -541,6 +542,8 @@ public final class DemoServer implements AutoCloseable {
                 status = move.status();
                 luggageFeedback = move.feedback();
                 investigation.collectPuzzleFinding(AlpsPuzzles.LUGGAGE);
+            } else if ("timeline".equals(form.get("puzzle"))) {
+                status = puzzles.reconstructTimeline(form, canArrange);
             } else if (form.containsKey("puzzle")) {
                 status = 400;
             } else if (!canAsk) {
@@ -561,11 +564,11 @@ public final class DemoServer implements AutoCloseable {
             }
         }
         String preparation = solo || !examiner
-                ? "Η θήκη δεν πρέπει να γείρει όσο προεξέχει ο δίσκος. "
-                + "Ο επιλογέας Επιθεώρηση απαιτεί ανοιχτή βάση. Η βάση διπλώνει μόνο στη Μεταφορά." : "";
+                ? "Κράτα τη θήκη ίσια όσο ο δίσκος είναι έξω. "
+                + "Η Επιθεώρηση θέλει ανοιχτή βάση. Η βάση κλείνει μόνο στη Μεταφορά." : "";
         String inspection = solo || examiner
-                ? "Στη Μεταφορά ο δίσκος συγκρατείται μέσα. "
-                + "Η άρθρωση του καπακιού ελευθερώνεται μόνο όταν ο δίσκος φτάσει στο τέρμα έξω." : "";
+                ? "Στη Μεταφορά ο δίσκος μένει μέσα. "
+                + "Το καπάκι ανοίγει όταν ο δίσκος βγει μέχρι τέρμα." : "";
         String documents = AlpsPuzzles.documents().stream().map(document ->
                 "{\"id\":" + Room.quote(document.id()) + ",\"title\":" + Room.quote(document.title())
                         + ",\"birth\":" + Room.quote(document.birth()) + ",\"mark\":" + Room.quote(document.mark())
@@ -591,6 +594,8 @@ public final class DemoServer implements AutoCloseable {
         String answer = reply == null ? "null"
                 : jsonEntry(reply.id(), reply.npcId(), reply.npc(), "statement", reply.statement()) + "}";
         respond(exchange, status, "application/json", "{\"canAsk\":" + canAsk
+                + ",\"canArrange\":" + canArrange
+                + ",\"timelineSolved\":" + puzzles.solved(AlpsPuzzles.TIMELINE)
                 + ",\"canResearch\":" + roles.contains(Role.ANALYST) + ",\"physical\":" + physical + ",\"luggageFeedback\":" + Room.quote(luggageFeedback) + ",\"questions\":[" + questions + "],\"findings\":[" + findings + "],\"reply\":" + answer + "}");
     }
 
@@ -660,7 +665,7 @@ public final class DemoServer implements AutoCloseable {
         return switch (role) {
             case DETECTIVE -> "Έγγραφα και ταυτότητα";
             case INTERROGATOR -> "Ύποπτοι και καταθέσεις";
-            case ANALYST -> "Εξωτερικές πηγές και ψηφιακά αρχεία";
+            case ANALYST -> "Σταθμός, καιρός και αρχεία";
             case FORENSICS -> "Ευρήματα και χρονολόγιο";
         };
     }

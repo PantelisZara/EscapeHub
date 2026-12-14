@@ -209,7 +209,7 @@ function renderJournal() {
       statement.textContent = finding.statement;
       if (finding.contradiction || unreadFindings.has(finding.id)) {
         const tag = document.createElement('small');
-        tag.textContent = finding.contradiction ? 'Επιβεβαιωμένη αντίφαση' : 'Νέο εύρημα';
+        tag.textContent = finding.contradiction ? 'Αντίφαση' : 'Νέο εύρημα';
         if (finding.contradiction) tag.classList.add('contradiction');
         statement.prepend(tag);
       }
@@ -272,7 +272,7 @@ function renderScene() {
     const reconsider = document.createElement('button');
     reconsider.type = 'button';
     reconsider.className = 'secondary-button';
-    reconsider.textContent = 'Επανεξέτασε τι μπορούσε να γνωρίζει';
+    reconsider.textContent = 'Ξανασκέψου την ερώτηση';
     reconsider.addEventListener('click', () => loadInterrogation(new URLSearchParams({
       question: blocked.id, revision: blocked.revision, action: 'reconsider'
     })));
@@ -341,7 +341,7 @@ async function loadInterrogation(body, quiet = false) {
   if (!quiet) trainPanel.setAttribute('aria-busy', 'true');
   const questionId = body?.get('question');
   const puzzle = body?.get('puzzle');
-  const physicalStatus = document.querySelector(puzzle === 'luggage' || (!puzzle && !luggagePanel.hidden)
+  const physicalStatus = puzzle === 'timeline' ? timelineFeedback : document.querySelector(puzzle === 'luggage' || (!puzzle && !luggagePanel.hidden)
     ? '#luggage-feedback' : '#identity-feedback');
   const requestedNpc = activeNpc;
   if (!quiet) {
@@ -377,9 +377,15 @@ async function loadInterrogation(body, quiet = false) {
     if (JSON.stringify(previous.physical) !== JSON.stringify(investigation.physical)) {
       renderPhysical(investigation.physical);
     }
+    updateTimelineControls();
     journalStatus.textContent = '';
     if (puzzle) {
-      physicalStatus.textContent = puzzle === 'luggage' ? investigation.luggageFeedback
+      physicalStatus.textContent = puzzle === 'timeline'
+        ? response.status === 422 ? 'Η σειρά δεν συμφωνεί με τις καταγραφές. Δοκίμασε ξανά.'
+          : response.status === 403 ? 'Ο Αρχειοθέτης ελέγχει τη σειρά.'
+          : response.status === 400 ? 'Οι κάρτες δεν αναγνωρίστηκαν.'
+          : 'Το χρονολόγιο καταγράφηκε στο ημερολόγιο.'
+        : puzzle === 'luggage' ? investigation.luggageFeedback
         : response.status === 422 ? 'Τα πεδία δεν τεκμηριώνουν το ταίριασμα.'
         : response.status === 409 ? 'Η έρευνα έχει ήδη ενημερωθεί.'
         : response.status === 400 ? 'Η επιλογή δεν αναγνωρίστηκε.'
@@ -510,7 +516,7 @@ const identityPanel = document.querySelector('#train-belongings');
 const luggagePanel = document.querySelector('#train-luggage');
 const documents = document.querySelector('#alps-documents');
 const compare = document.querySelector('#compare-documents');
-const fieldLabels = { birth: 'Ημερομηνία γέννησης', mark: 'Ιδιόχειρο σημάδι', seal: 'Σφραγίδα φακέλου' };
+const fieldLabels = { birth: 'Ημερομηνία γέννησης', mark: 'Σημάδι στο χαρτί', seal: 'Σφραγίδα' };
 const luggageControls = document.querySelectorAll('#luggage-case button');
 
 function selectedFields(card) {
@@ -643,7 +649,8 @@ for (const button of luggageControls) {
 }
 
 setInterval(() => {
-  if (!document.hidden && (!journal.hidden || (trainPanel.open && (!luggagePanel.hidden || !suspects.hidden)))) loadInterrogation(undefined, true);
+  const livePanel = trainPanel.open && (!luggagePanel.hidden || !suspects.hidden || !recordsPanel.hidden);
+  if (!document.hidden && (!journal.hidden || livePanel)) loadInterrogation(undefined, true);
 }, 3000);
 
 const terminalStatus = document.querySelector('#terminal-feedback');
@@ -678,14 +685,14 @@ for (const action of ['search', 'weather', 'transfer', 'archive']) {
         return;
       }
       const result = await response.json();
-      const source = result.source === 'live' ? 'Ζωντανή απάντηση' : 'Επαληθευμένο στιγμιότυπο';
+      const source = result.source === 'live' ? 'από την υπηρεσία' : 'από αποθηκευμένα δεδομένα';
       terminalStatus.textContent = '';
       if (action === 'search') {
         terminalStation.replaceChildren(new Option('Επίλεξε σταθμό', ''),
-          ...result.values.map(station => new Option(station.name + ' · ' + station.id, station.id)));
+          ...result.values.map(station => new Option(station.name, station.id)));
         terminalWeather.hidden = result.values.length === 0;
         terminalReadings.hidden = true;
-        document.querySelector('#terminal-station-source').textContent = source;
+        document.querySelector('#terminal-station-source').textContent = 'Swiss Transport · ' + source;
         if (terminalWeather.hidden) terminalStatus.textContent = 'Δεν βρέθηκε σταθμός.';
       } else if (action === 'weather') {
         if (terminalStation.value !== body.get('station')) return;
@@ -695,6 +702,7 @@ for (const action of ['search', 'weather', 'transfer', 'archive']) {
           const radio = document.createElement('input');
           radio.type = 'radio';
           radio.name = 'hour';
+          radio.setAttribute('aria-label', 'Ώρα ' + hour + ':00');
           radio.value = String(hour);
           radio.required = true;
           radio.setAttribute('form', 'terminal-transfer');
@@ -704,11 +712,10 @@ for (const action of ['search', 'weather', 'transfer', 'archive']) {
           return row;
         });
         document.querySelector('#terminal-hours').replaceChildren(...rows);
-        document.querySelector('#terminal-weather-source').textContent = source
-          + ' · Αναδρομική εκτίμηση για την περιοχή. Η παρουσία προσώπου τεκμηριώνεται από το παραστατικό.';
+        document.querySelector('#terminal-weather-source').textContent = 'Open-Meteo · Εκτίμηση για την περιοχή, ' + source + '.';
         terminalReadings.hidden = false;
       } else {
-        terminalStatus.textContent = 'Τα τεκμήρια καταγράφηκαν στο κοινό ημερολόγιο.';
+        terminalStatus.textContent = 'Τα στοιχεία μπήκαν στο ημερολόγιο.';
         void loadInterrogation(undefined, true);
       }
     } catch (error) {
@@ -721,5 +728,72 @@ for (const action of ['search', 'weather', 'transfer', 'archive']) {
   });
 }
 terminalStation.addEventListener('change', () => { terminalReadings.hidden = true; });
+
+const recordsPanel = document.querySelector('#train-records');
+const timelineForm = document.querySelector('#timeline-form');
+const timelineCards = document.querySelector('#timeline-cards');
+const timelineFeedback = document.querySelector('#timeline-feedback');
+const timelineMove = document.querySelector('#timeline-move');
+const timelineSubmit = timelineForm.querySelector('button[type="submit"]');
+
+function updateTimelineControls() {
+  const { canArrange, timelineSolved } = investigation;
+  const editable = canArrange && !timelineSolved;
+  document.querySelector('#timeline-role').hidden = canArrange;
+  timelineForm.hidden = timelineSolved;
+  timelineSubmit.disabled = !editable;
+  for (const card of timelineCards.children) {
+    card.classList.toggle('timeline-movable', Boolean(editable));
+    for (const button of card.querySelectorAll('button')) button.disabled = !editable;
+  }
+  if (timelineSolved) timelineFeedback.textContent = 'Το χρονολόγιο καταγράφηκε στο ημερολόγιο.';
+}
+
+function moveTimelineCard(card, target, after) {
+  target.insertAdjacentElement(after ? 'afterend' : 'beforebegin', card);
+  const position = Array.from(timelineCards.children).indexOf(card) + 1;
+  timelineMove.textContent = card.querySelector('strong').textContent + ' · θέση ' + position + ' από 4';
+}
+
+for (const card of timelineCards.children) {
+  const controls = document.createElement('span');
+  controls.className = 'timeline-controls';
+  for (const [arrow, label, after] of [['↑', 'Πάνω', false], ['↓', 'Κάτω', true]]) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.disabled = true;
+    button.className = 'secondary-button';
+    button.textContent = arrow;
+    button.setAttribute('aria-label', label + ' · ' + card.querySelector('strong').textContent);
+    button.addEventListener('click', () => {
+      const target = after ? card.nextElementSibling : card.previousElementSibling;
+      if (target) {
+        moveTimelineCard(card, target, after);
+        button.focus();
+      }
+    });
+    controls.append(button);
+  }
+  card.append(controls);
+  card.addEventListener('pointerdown', event => {
+    if (event.pointerType !== 'mouse' || event.button !== 0 || event.target.closest('button')
+        || !card.classList.contains('timeline-movable')) return;
+    event.preventDefault();
+    card.setPointerCapture(event.pointerId);
+  });
+  card.addEventListener('pointerup', event => {
+    if (!card.hasPointerCapture(event.pointerId) || !card.classList.contains('timeline-movable')) return;
+    const target = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-card]');
+    if (!target || target === card || target.parentElement !== timelineCards) return;
+    const bounds = target.getBoundingClientRect();
+    moveTimelineCard(card, target, event.clientY > bounds.top + bounds.height / 2);
+  });
+}
+
+timelineForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const order = Array.from(timelineCards.children, card => card.dataset.card).join(',');
+  loadInterrogation(new URLSearchParams({ puzzle: 'timeline', order }));
+});
 
 loadInterrogation();

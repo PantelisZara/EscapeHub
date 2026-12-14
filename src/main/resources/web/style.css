@@ -609,3 +609,97 @@ h2 { font-size:36px; }
 }
 .terminal-record small { display:block; color:var(--muted); }
 .terminal-record:has(:checked), #terminal-hours tr:has(:checked) { background:#29454c; }
+
+.train-timeline {
+  margin-bottom: 1.5rem;
+}
+
+.train-timeline summary {
+  color: var(--brass);
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.timeline-arrival {
+  margin-top: .6rem;
+}
+
+.timeline-arrival small,
+.timeline-stamp small {
+  color: var(--muted);
+}
+
+.timeline-clocks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .5rem;
+  margin-block: .4rem .7rem;
+}
+
+.timeline-clocks div {
+  padding: .35rem .55rem;
+  border: 1px solid var(--line);
+  border-radius: .45rem;
+}
+
+.timeline-clocks time {
+  display: block;
+  font-size: 1.4rem;
+}
+
+.train-timeline time {
+  color: var(--brass);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+#timeline-cards {
+  padding-inline-start: 1.45rem;
+}
+
+#timeline-cards li {
+  position: relative;
+  min-height: 65px;
+  margin-block: .4rem;
+  padding: .45rem 6.5rem .45rem .6rem;
+  border: 1px solid var(--line);
+  border-radius: .45rem;
+}
+
+#timeline-cards .timeline-movable {
+  cursor: grab;
+}
+
+.timeline-stamp {
+  display: block;
+}
+
+#timeline-cards p {
+  font-size: .9rem;
+}
+
+.timeline-controls {
+  position: absolute;
+  inset-inline-end: .4rem;
+  top: 50%;
+  display: flex;
+  gap: .2rem;
+  transform: translateY(-50%);
+}
+
+#timeline-cards button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+}
+
+@media (max-width: 480px) {
+  #timeline-cards li {
+    min-height: 107px;
+    padding-inline-end: 3.5rem;
+  }
+
+  .timeline-controls {
+    flex-direction: column;
+  }
+}

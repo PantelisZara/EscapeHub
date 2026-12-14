@@ -7,6 +7,9 @@ import java.util.Set;
 public final class AlpsPuzzles {
     public static final String IDENTITY = "passenger-identity";
     public static final String LUGGAGE = "luggage-record";
+    public static final String TIMELINE = "timeline-reconstruction";
+    private static final List<String> TIMELINE_ORDER = List.of(
+            "timeline-door", "timeline-stop", "timeline-encounter", "timeline-alarm");
     private static final Set<String> PREPARATION = Set.of("brace", "fold", "inspect", "transport");
     private static final Set<String> INSPECTION = Set.of("slide", "lift");
 
@@ -39,6 +42,27 @@ public final class AlpsPuzzles {
 
     AlpsPuzzles(MissionDefinition mission) {
         progress = new MissionProgress(mission.paths().stream().map(MissionDefinition.Path::id).toList());
+    }
+
+    public int reconstructTimeline(Map<String, String> form, boolean canArrange) {
+        if (!canArrange) {
+            return 403;
+        }
+        if (!form.keySet().equals(Set.of("puzzle", "order"))) {
+            return 400;
+        }
+        List<String> order = List.of(form.get("order").split(",", -1));
+        if (order.size() != TIMELINE_ORDER.size() || !order.containsAll(TIMELINE_ORDER)) {
+            return 400;
+        }
+        if (solved(TIMELINE)) {
+            return 409;
+        }
+        if (!order.equals(TIMELINE_ORDER)) {
+            return 422;
+        }
+        progress.recordSolved(TIMELINE);
+        return 200;
     }
 
     public int compare(Map<String, String> form) {

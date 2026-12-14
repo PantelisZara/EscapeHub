@@ -58,7 +58,7 @@
         </button>
       </div>
       <h1>{{alps-title}}</h1>
-      <p>Η έρευνα ξεκίνησε. Ρόλοι: {{roles}}</p>
+      <p>Ρόλοι: {{roles}}</p>
     </header>
     <footer class="train-details">
       <p id="train-hint">Επίλεξε ένα βαγόνι πάνω στο τρένο.</p>
@@ -79,18 +79,14 @@
     </header>
     <section id="train-belongings" class="physical-panel" hidden>
       <h3>Δύο ονόματα, ένας επιβάτης</h3>
-      <p>Το γραφείο επιβίβασης έστειλε την καρτέλα του White και τρία πιθανά αντίγραφα
-        από το αρχείο ανανεώσεων. Τα αντίγραφα εμφανίζουν μόνο κωδικό φακέλου για
-        την προστασία των άλλων επιβατών. Σύγκρινε ημερομηνία, ιδιόχειρο σημάδι
-        και σφραγίδα και επίλεξε τα αντίστοιχα πεδία και στα δύο έγγραφα.</p>
+      <p>Βρες ποιο αρχείο ταιριάζει στην καρτέλα του White. Διάλεξε τα ίδια τρία πεδία και στα δύο έγγραφα.</p>
       <div id="alps-documents"></div>
-      <button id="compare-documents" class="return-button" type="button" disabled>Διασταύρωσε τα πεδία</button>
+      <button id="compare-documents" class="return-button" type="button" disabled>Έλεγξε το ταίριασμα</button>
       <p id="identity-feedback" role="status"></p>
     </section>
     <section id="train-luggage" class="physical-panel" hidden>
       <h3>Θήκη μεταφοράς αρχείου</h3>
-      <p>Η θήκη επιστρέφει αντίγραφα στο αρχείο. Στην εξωτερική ετικέτα
-        υπάρχουν οδηγίες προετοιμασίας και στην πλευρά του δίσκου οδηγίες επιθεώρησης.</p>
+      <p>Άνοιξε τη θήκη ακολουθώντας τις οδηγίες στις ετικέτες.</p>
       <p id="luggage-preparation"></p>
       <p id="luggage-inspection"></p>
       <p id="luggage-progress" aria-live="polite"></p>
@@ -128,81 +124,114 @@
       <p id="luggage-feedback" role="status"></p>
     </section>
     <section id="train-records" class="physical-panel" hidden>
-      <h3>Τερματικό βάρδιας</h3>
-      <p id="terminal-role">Ο Αναλυτής χειρίζεται το τερματικό. Τα ευρήματα εμφανίζονται στο κοινό ημερολόγιο.</p>
+      <details class="train-timeline">
+        <summary>Χρονολόγιο βάρδιας</summary>
+        <p>Βάλε τα γεγονότα στη σωστή σειρά. Πρόσεξε τη διαφορά των ρολογιών.</p>
+        <p class="timeline-arrival">Ίδια άφιξη στο Spiez, δύο ρολόγια <small>· Τοπική ώρα Ελβετίας</small></p>
+        <div class="timeline-clocks">
+          <div><span>Ρολόι σταθμού</span><time>19:10</time></div>
+          <div><span>Ρολόι βαγονιού</span><time>19:14</time></div>
+        </div>
+        <p id="timeline-role" hidden>Ο Αρχειοθέτης ελέγχει τη σειρά.</p>
+        <form id="timeline-form">
+          <ol id="timeline-cards">
+            <li data-card="timeline-alarm">
+              <strong>Συναγερμός</strong>
+              <span class="timeline-stamp"><time>19:32</time> <small>Ώρα σταθμού</small></span>
+              <p>Χτύπησε ο συναγερμός. Ο White βρέθηκε στις 19:34.</p>
+            </li>
+            <li data-card="timeline-stop">
+              <strong>Παραλαβή στο Spiez</strong>
+              <span class="timeline-stamp"><time>19:14</time> <small>Ρολόι σταθμού</small></span>
+              <p>Μια θήκη γυαλιών παραδόθηκε στον κάτοχό της (LS-07/SPZ).</p>
+            </li>
+            <li data-card="timeline-door">
+              <strong>Πόρτα αποσκευών</strong>
+              <span class="timeline-stamp"><time>19:04</time> <small>Ρολόι βαγονιού</small></span>
+              <p>Η πόρτα άνοιξε και έκλεισε αυτόματα.</p>
+            </li>
+            <li data-card="timeline-encounter">
+              <strong>Συνάντηση στον διάδρομο</strong>
+              <span class="timeline-stamp"><time>19:34</time> <small>Ρολόι βαγονιού</small></span>
+              <p>Η συνοδός σημείωσε τη συνάντηση δίπλα στις αποσκευές.</p>
+            </li>
+          </ol>
+          <button type="submit" class="return-button" disabled>Έλεγξε τη σειρά</button>
+        </form>
+        <p id="timeline-feedback" role="status"></p>
+        <p id="timeline-move" class="train-screen-reader" role="status"></p>
+      </details>
+      <h3>Έρευνα στο Spiez</h3>
+      <p id="terminal-role">Ο Αναλυτής ψάχνει τα αρχεία. Όλοι βλέπουν τα ευρήματα στο ημερολόγιο.</p>
       <div id="alps-terminal" hidden>
         <details open>
-          <summary>Δελτίο ελεγκτή · LS-07</summary>
-          <p>Μυθοπλαστική βάρδια · 14/02/2025 · Στάση στο σιδηροδρομικό Spiez (8507483).
-            Ώρα άφιξης 19:10 τοπική. Ο ελεγκτής περισυνέλεξε μια θήκη γυαλιών στον διάδρομο
-            του βαγονιού επιβατών. Η επιστροφή καταχωρίστηκε στη στάση.</p>
-          <p>Την ημέρα της διαδρομής, η φανταστική υπηρεσία LS-07 όριζε το σημείο παραλαβής
-            σύμφωνα με το τότε μετεωρολογικό δελτίο της βάρδιας για την ώρα άφιξης.
-            Κάτω από −2 °C, οι παραλαβές γίνονταν στο στεγασμένο γραφείο αντί στην αποβάθρα.
-            Εκεί ο παραλήπτης έδειχνε ταυτότητα και υπέγραφε, ενώ ο ελεγκτής διασταύρωνε
-            όνομα και θέση με τον κατάλογο επιβατών.</p>
-          <p>Στην έρευνα χρησιμοποιείς τη μεταγενέστερη εκτίμηση του Open-Meteo για να εντοπίσεις
-            ποιο είδος παραστατικού να ελέγξεις. Την αυτοπρόσωπη παραλαβή τεκμηριώνει
-            η υπογεγραμμένη απόδειξη του γραφείου.</p>
+          <summary>Το σημείωμα του ελεγκτή</summary>
+          <p>Στις 14/02/2025 το τρένο έφτασε στο Spiez στις 19:10. Ο ελεγκτής είχε βρει
+            μια θήκη γυαλιών στον διάδρομο και την επέστρεψε στη στάση.</p>
+          <p>Στην ιστορία, κάτω από −2 °C η παραλαβή γινόταν στο στεγασμένο γραφείο αντί στην αποβάθρα.
+            Εκεί ο κάτοχος έδειχνε ταυτότητα και υπέγραφε.</p>
         </details>
         <form id="terminal-search">
-          <label for="station-query">Αναζήτηση σιδηροδρομικού σταθμού</label>
+          <label for="station-query">Όνομα σταθμού</label>
           <input id="station-query" name="query" required minlength="2" maxlength="45">
           <button type="submit" class="secondary-button">Αναζήτησε</button>
         </form>
         <form id="terminal-weather" hidden>
           <label for="terminal-station">Σταθμός</label>
           <select id="terminal-station" name="station" required></select>
-          <button type="submit" class="secondary-button">Δες την ωριαία αναφορά</button>
+          <button type="submit" class="secondary-button">Δες τις θερμοκρασίες</button>
         </form>
         <p id="terminal-station-source"></p>
         <div id="terminal-readings" hidden>
           <p id="terminal-weather-source"></p>
           <table>
-            <caption>14/02/2025 · Europe/Zurich · ωριαία εκτίμηση ERA5-Land</caption>
-            <thead><tr><th scope="col">Ώρα αναφοράς</th><th scope="col">Θερμοκρασία (°C)</th></tr></thead>
+            <caption>Διάλεξε την ώρα άφιξης · 14/02/2025</caption>
+            <thead><tr><th scope="col">Ώρα</th><th scope="col">Θερμοκρασία (°C)</th></tr></thead>
             <tbody id="terminal-hours"></tbody>
           </table>
           <form id="terminal-transfer">
             <fieldset>
-              <legend>Παραστατικά βάρδιας · μυθοπλασία</legend>
+              <legend>Ποιο αρχείο παραλαβής ταιριάζει; (Μυθοπλασία)</legend>
               <label class="terminal-record">
                 <input type="radio" name="record" value="standard-train" required>
-                <span><strong>Δελτίο διαβίβασης</strong><small>Παράδοση αντικειμένου στον ελεγκτή για επιστροφή μέσα στο τρένο.</small></span>
+                <span><strong>Επιστροφή στο τρένο</strong><small>Ο ελεγκτής επιστρέφει το αντικείμενο στον κάτοχο.</small></span>
               </label>
               <label class="terminal-record">
                 <input type="radio" name="record" value="cold-office">
-                <span><strong>Απόδειξη στεγασμένου γραφείου</strong><small>Παραλαβή με ταυτοποίηση και υπογραφές.</small></span>
+                <span><strong>Απόδειξη στεγασμένου γραφείου</strong><small>Ο κάτοχος δείχνει ταυτότητα και υπογράφει.</small></span>
               </label>
               <label class="terminal-record">
                 <input type="radio" name="record" value="lost-property">
-                <span><strong>Καταχώριση απολεσθέντος</strong><small>Εγγραφή εύρεσης χωρίς στοιχεία παραλήπτη.</small></span>
+                <span><strong>Βιβλίο χαμένων αντικειμένων</strong><small>Καταγράφεται μόνο ότι βρέθηκε.</small></span>
               </label>
             </fieldset>
-            <button type="submit" class="return-button">Διασταύρωσε την παραλαβή</button>
+            <button type="submit" class="return-button">Έλεγξε την παραλαβή</button>
           </form>
         </div>
         <form id="terminal-archive">
-          <label for="terminal-docket">Ευρετήριο κεντρικού αρχείου · μυθοπλασία</label>
+          <label for="terminal-docket">Φάκελος συμβάντος (Μυθοπλασία)</label>
           <select id="terminal-docket" name="docket">
             <option value="K-17">Κ-17 · Τεχνικά συμβάντα</option>
           </select>
-          <button type="submit" class="secondary-button">Κατάγραψε τα έγγραφα του φακέλου</button>
+          <button type="submit" class="secondary-button">Άνοιξε τον φάκελο</button>
         </form>
         <p id="terminal-feedback" role="status"></p>
-        <p class="terminal-sources">
-          <a href="https://transport.opendata.ch/docs.html" target="_blank" rel="noopener noreferrer">Swiss Transport</a> ·
-          <a href="https://open-meteo.com/en/docs/historical-weather-api" target="_blank" rel="noopener noreferrer">Open-Meteo</a>
-        </p>
+        <details class="terminal-sources">
+          <summary>Πηγές δεδομένων</summary>
+          <p>Ο σταθμός προέρχεται από το Swiss Transport. Οι θερμοκρασίες είναι μεταγενέστερες
+            εκτιμήσεις του Open-Meteo (ERA5-Land), σε τοπική ώρα Ελβετίας. Η απόδειξη της ιστορίας δείχνει ποιος παρέλαβε τη θήκη.</p>
+          <p><a href="https://transport.opendata.ch/docs.html" target="_blank" rel="noopener noreferrer">Swiss Transport</a> ·
+          <a href="https://open-meteo.com/en/docs/historical-weather-api" target="_blank" rel="noopener noreferrer">Open-Meteo</a></p>
+        </details>
       </div>
     </section>
     <section id="train-suspects" hidden>
       <details id="interrogation-brief" open>
         <summary>Σημείωμα υπόθεσης</summary>
         <p>Ο William White βρέθηκε νεκρός στο τρένο. Η πρόσβαση στο βαγόνι αποσκευών ελέγχεται.
-          Εξακρίβωσε τις τελευταίες κινήσεις του και ποιος είχε πρόσβαση. Ξεχώρισε τι είδε ο καθένας από όσα άκουσε ή υπέθεσε.</p>
+          Μάθε πού πήγε τελευταία και ποιος μπορούσε να μπει.</p>
       </details>
-      <p id="interrogation-role-note" hidden>Ο Ανακριτής υποβάλλει τις ερωτήσεις. Τα ευρήματα είναι στο ημερολόγιο.</p>
+      <p id="interrogation-role-note" hidden>Ο Ανακριτής κάνει τις ερωτήσεις. Τα ευρήματα είναι στο ημερολόγιο.</p>
       <div id="interrogation-layout" hidden>
         <nav id="interrogation-npcs" aria-label="Πρόσωπα"></nav>
         <div id="interrogation-scene">
@@ -211,14 +240,14 @@
             <h3 id="interrogation-speaker"></h3>
             <span id="interrogation-role" hidden>Ελεγκτής</span>
           </div>
-          <p id="interrogation-prompt">Επίλεξε τι θέλεις να εξακριβώσεις. Μία ερώτηση ανά γύρο.</p>
+          <p id="interrogation-prompt">Διάλεξε μία ερώτηση.</p>
           <button id="interrogation-dialogue" type="button" aria-label="Εμφάνιση ολόκληρης της κατάθεσης" hidden>
             <span id="interrogation-line" aria-hidden="true"></span>
           </button>
           <div id="interrogation-announcement" class="train-screen-reader" aria-live="polite"></div>
           <div id="interrogation-questions" aria-label="Ερωτήσεις"></div>
           <form id="interrogation-evidence-form" hidden>
-            <label for="interrogation-evidence">Παρουσίασε τεκμήριο</label>
+            <label for="interrogation-evidence">Δείξε ένα στοιχείο</label>
             <select id="interrogation-evidence" name="evidence" required></select>
             <span id="evidence-speaker" hidden></span>
             <button class="return-button">Παρουσίασε</button>
@@ -233,7 +262,7 @@
       <button id="close-journal" class="secondary-button" type="button" aria-label="Κλείσιμο ημερολογίου">×</button>
     </header>
     <p class="journal-count" id="journal-count" aria-live="polite"></p>
-    <p id="journal-empty">Δεν έχουν καταγραφεί ευρήματα ακόμη.</p>
+    <p id="journal-empty">Δεν έχεις βρει στοιχεία ακόμα.</p>
     <ul id="interrogation-findings"></ul>
     <p id="journal-sync-status" role="status"></p>
     <button id="refresh-interrogation" class="secondary-button" type="button">Ανανέωση ευρημάτων</button>
