@@ -1,75 +1,104 @@
 package gr.escapehub.mission;
 
-import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 public final class AlpsInvestigation {
+    public static final String LUGGAGE_SLIP = "luggage-transfer-slip";
+    public static final String WARRANT = "search-warrant";
+    public static final String RESPONSIBILITY = "k17-technical-report";
+    public static final String OLD_STATEMENT = "k17-next-of-kin";
     public static final String TRANSFER = "spiez-transfer-receipt";
-    private static final String WEATHER_ID = "spiez-temperature-context";
-    private static final Finding RECEIPT = new Finding(TRANSFER, "", "Δελτίο παραλαβής · Σπιτς",
-            "14/02/2025, 19:14 στο Spiez · Παραλαβή LS-07/SPZ. Ο Vincent Violet έδειξε ταυτότητα "
-                    + "και πήρε τη θήκη γυαλιών από το στεγασμένο γραφείο. "
-                    + "Ο Simon Silver έλεγξε το όνομα και τη θέση του. Υπέγραψαν και οι δύο μαζί με τον υπάλληλο.", false);
-    private static final List<Finding> ARCHIVE = List.of(
-            new Finding("k17-technical-report", "", "Κ-17 · Τεχνική έκθεση",
-                    "«Τεχνική υπηρεσία · Έκθεση διερεύνησης. Ο Richard Red υπέγραψε την εντολή συνέχισης, παρότι η γραπτή εισήγηση απαιτούσε "
-                            + "διακοπή. Η πραγματογνωμοσύνη συνδέει την απόφαση με το θανατηφόρο συμβάν.»", false),
-            new Finding("k17-register-amendment", "", "Κ-17 · Αίτημα τροποποίησης μητρώου",
-                    "Ο Richard Red ζήτησε να αφαιρεθούν από τη δημόσια εγγραφή "
-                            + "η εντολή συνέχισης και το όνομα του υπογράφοντος. Το χαρτί καταγράφει μόνο το αίτημα.", false),
-            new Finding("k17-next-of-kin", "", "Κ-17 · Γνωστοποίηση συγγενή",
-                    "«Υπηρεσία ενημέρωσης · Αντίγραφο επίδοσης. Θανούσα: Vera Violet. Παραλήπτης γνωστοποίησης: "
-                            + "Vincent Violet, αδελφός.»", false));
+    private static final String ACCESS = "simon-access";
+    private static final String FALSE_ALIBI = "vincent-spiez";
 
     private static final List<Dialogue> DIALOGUES = List.of(
-            equivalent("bruce-sightline", Npc.BRUCE, "Τι έβλεπες από τη θέση σου μετά την αναχώρηση;",
-                    "Από το τραπεζάκι δίπλα στο παράθυρο είδα τον White να πηγαίνει προς τις αποσκευές."),
-            new Dialogue("bruce", Npc.BRUCE, "Είδες τον White μετά την αναχώρηση; Προς τα πού πήγαινε;",
-                    "Έγραφα στο τετράδιό μου κοντά στο παράθυρο. Είδα τον White να περνά προς τις αποσκευές.", "", false),
-            neutral("bruce-door", Npc.BRUCE, "Έβλεπες ποιος άνοιξε την πόρτα των αποσκευών;",
-                    "Από τη θέση μου έβλεπα τον διάδρομο, αλλά όχι την πόρτα των αποσκευών."),
-            neutral("clara-conversation", Npc.CLARA, "Άκουσες τον White να μιλά με κάποιον;",
-                    "Όχι. Από τον διάδρομο άκουγα μόνο το τρένο."),
-            equivalent("clara-unlock", Npc.CLARA, "Είδες αν και πώς άνοιξε η πόρτα για τον White;",
-                    "Ήμουν στον διάδρομο. Είδα τον ελεγκτή να ξεκλειδώνει την πόρτα για τον White."),
-            new Dialogue("clara", Npc.CLARA, "Ποιον είδες κοντά στην πόρτα των αποσκευών;",
-                    "Ο White πέρασε προς τις αποσκευές. Ο ελεγκτής τού ξεκλείδωσε την πόρτα.", "", false),
-            new Dialogue("vincent", Npc.VINCENT, "Πότε είδες τελευταία φορά τον William White;",
-                    "Τον είδα όταν επιβιβάστηκε. Ύστερα έμεινα στη θέση μου, διαβάζοντας.", "", false),
-            equivalent("vincent-alibi", Npc.VINCENT, "Πού βρισκόσουν μετά την επιβίβαση;",
-                    "Στη θέση μου, διαβάζοντας. Τον White τον είχα δει μόνο όταν επιβιβάστηκε."),
-            neutral("vincent-sightline", Npc.VINCENT, "Έβλεπες την πόρτα των αποσκευών από τη θέση σου;",
-                    "Όχι. Από τη θέση μου δεν μπορούσα να δω ποιος μπήκε."),
-            equivalent("greta-corridor", Npc.GRETA, "Τι θυμάσαι από τον διάδρομο μετά την αναχώρηση;",
-                    "Ήμουν στο τηλέφωνο. Άκουσα κλειδιά, αλλά δεν είδα ποιος περνούσε."),
-            new Dialogue("greta", Npc.GRETA, "Άκουσες κάτι από την πλευρά των αποσκευών μετά την αναχώρηση;",
-                    "Μιλούσα στο τηλέφωνο κοντά στην πόρτα. Άκουσα κλειδιά, αλλά δεν είδα ποιος περνούσε.", "", false),
-            neutral("greta-corroboration", Npc.GRETA, "Μπορεί κάποιος άλλος να επιβεβαιώσει ποιος ήταν στον διάδρομο;",
-                    "Μιλούσα με μια φίλη που δεν ήταν στο τρένο. Δεν ξέρει ποιος πέρασε."),
-            equivalent("oliver-light", Npc.OLIVER, "Παρατήρησες φως ή κίνηση στις αποσκευές;",
-                    "Γύριζα από τον διάδρομο όπου έψαχνα το εισιτήριό μου. Τότε είδα φως στο βαγόνι αποσκευών."),
-            neutral("oliver-occupants", Npc.OLIVER, "Μπορούσες να αναγνωρίσεις κάποιον μέσα στις αποσκευές;",
-                    "Όχι. Από τον διάδρομο δεν έβλεπα το εσωτερικό του βαγονιού."),
-            new Dialogue("oliver", Npc.OLIVER, "Τι πρόσεξες περνώντας από τον διάδρομο;",
-                    "Έψαχνα το εισιτήριό μου. Είδα φως στο βαγόνι αποσκευών όταν γύρισα στη θέση μου.", "", false),
-            new Dialogue("simon", Npc.SIMON, "Ξεκλείδωσες τις αποσκευές για κάποιον σε αυτή τη διαδρομή;",
-                    "Η πόρτα είναι κλειδωμένη. Σε αυτή τη διαδρομή δεν την άνοιξα για κανέναν.", "", false),
-            equivalent("simon-access-control", Npc.SIMON, "Πώς ελέγχεις την πρόσβαση στις αποσκευές κατά τη βάρδια;",
-                    "Κρατώ τα κλειδιά μαζί μου. Σε αυτή τη διαδρομή δεν άνοιξα την πόρτα για κανέναν."),
-            neutral("simon-log-policy", Npc.SIMON, "Τι καταγράφεις συνήθως στο βιβλίο βάρδιας;",
-                    "Σημειώνω τα έκτακτα περιστατικά της βάρδιας."),
-            new Dialogue("simon-access", Npc.SIMON, "Τι απαντάς στη μαρτυρία για την πόρτα των αποσκευών;",
-                    "Του άνοιξα για ένα φάρμακο που ξέχασε στη βαλίτσα του. Δεν το σημείωσα στο βιβλίο βάρδιας.",
-                    "clara", true),
-            new Dialogue("vincent-spiez", Npc.VINCENT, "Τι συνέβη στη στάση του Σπιτς;",
-                    "Βγήκα για τα γυαλιά μου. Ο Simon μού είπε να τα πάρω από το γραφείο και να υπογράψω. "
-                            + "Ύστερα γύρισα στη θέση μου.", TRANSFER, true));
+            secondary("bruce", "Bruce Blue", "arrival", "Πρόσεξες τον White όταν επιβιβάστηκε;",
+                    "Δεν πρόσεξα ποιος ανέβηκε τότε."),
+            new Dialogue("bruce", "bruce", "Bruce Blue", "Πού είδες τον White;",
+                    "Είδα τον White να πηγαίνει στις αποσκευές.", ""),
+            secondary("bruce", "Bruce Blue", "company", "Είδες αν ο White ταξίδευε με παρέα;",
+                    "Δεν ξέρω με ποιον ταξίδευε."),
+            secondary("clara", "Clara Crimson", "talk", "Άκουσες τι είπαν ο White και ο Simon;",
+                    "Δεν άκουσα τι είπαν."),
+            secondary("clara", "Clara Crimson", "later", "Είδες πότε γύρισε ο White στη θέση του;",
+                    "Όχι, δεν είδα πότε γύρισε."),
+            new Dialogue("clara", "clara", "Clara Crimson", "Τι είδες κοντά στην πόρτα των αποσκευών;",
+                    "Είδα τον Simon να του ανοίγει την πόρτα.", ""),
+            new Dialogue("greta", "greta", "Greta Grey", "Άκουσες κάτι στον διάδρομο;",
+                    "Άκουσα κλειδιά στον διάδρομο.", ""),
+            secondary("greta", "Greta Grey", "faces", "Αναγνώρισες κανέναν στον διάδρομο;",
+                    "Δεν μπορώ να πω ποιος ήταν εκεί."),
+            secondary("greta", "Greta Grey", "voices", "Ξεχώρισες κάποια φωνή από τις αποσκευές;",
+                    "Δεν ξεχώρισα κάποια φωνή."),
+            secondary("oliver", "Oliver Olive", "faces", "Μπόρεσες να δεις ποιος ήταν μέσα;",
+                    "Δεν μπόρεσα να αναγνωρίσω κανέναν."),
+            new Dialogue("oliver", "oliver", "Oliver Olive", "Τι σου τράβηξε την προσοχή στις αποσκευές;",
+                    "Είδα φως στο βαγόνι αποσκευών.", ""),
+            secondary("oliver", "Oliver Olive", "duration", "Ξέρεις πόση ώρα είχε μείνει ανοιχτή η πόρτα;",
+                    "Δεν ξέρω πόση ώρα."),
+            secondary("vincent", "Vincent Violet", "witness", "Πρόσεξες ποιος πέρασε από τον διάδρομο;",
+                    "Δεν πρόσεξα τους περαστικούς."),
+            secondary("vincent", "Vincent Violet", "arrival", "Θυμάσαι πότε σταμάτησε το τρένο;",
+                    "Δεν κοίταξα την ώρα."),
+            new Dialogue("vincent", "vincent", "Vincent Violet", "Πού ήσουν στη διαδρομή;",
+                    "Έμεινα στη θέση μου και διάβαζα.", ""),
+            new Dialogue("simon", "simon", "Simon Silver", "Άνοιξες την πόρτα των αποσκευών;",
+                    "Δεν άνοιξα την πόρτα σε κανέναν.", ""),
+            secondary("simon", "Simon Silver", "tickets", "Πρόσεξες κάτι στα εισιτήρια των επιβατών;",
+                    "Δεν έχω κάτι να αναφέρω για τα εισιτήρια."),
+            secondary("simon", "Simon Silver", "witness", "Ξέρεις ποιος είδε τον White τελευταίος;",
+                    "Δεν ξέρω ποιος τον είδε τελευταίος."),
+            new Dialogue(ACCESS, "simon", "Simon Silver", "Παρουσίαση τεκμηρίου",
+                    "Του άνοιξα για να πάρει το φάρμακό του. Δεν κατέγραψα την επίσκεψη.", "clara"),
+            new Dialogue(FALSE_ALIBI, "vincent", "Vincent Violet", "Παρουσίαση τεκμηρίου",
+                    "Βγήκα για να πάρω τα γυαλιά μου. Μετά γύρισα στη θέση μου.", TRANSFER));
+    private static final List<Finding> DOCUMENTS = List.of(
+            new Finding(AlpsPuzzles.IDENTITY, "", "Πραγματική ταυτότητα",
+                    "Το βιβλιάριο του William White ταιριάζει με εκείνο του Richard Red.", false),
+            new Finding(WARRANT, "", "Ένταλμα αναζήτησης", "Ο Richard Red είναι καταζητούμενος.", false),
+            new Finding(LUGGAGE_SLIP, "", "Απόκομμα αποσκευής", "Ετικέτα " + AlpsPuzzles.BAG_TAG + ".", false),
+            new Finding(RESPONSIBILITY, "", "Ευθύνη Richard",
+                    "Ο Richard Red ευθύνεται για το περιστατικό στο οποίο πέθανε η Vera Violet πριν από πέντε χρόνια.",
+                    false),
+            new Finding(OLD_STATEMENT, "", "Σχέση Vincent με τη Vera",
+                    "Η Vera ήταν η αδελφή μου. Γνωρίζω από την έρευνα ότι ο Richard Red ευθύνεται για τον θάνατό της.",
+                    false),
+            new Finding(TRANSFER, "", "Απόδειξη παραλαβής γυαλιών",
+                    "Vincent Violet · Κεντρικά γραφεία Spiez · 14/02/2025 · 19:14. "
+                            + "Υπέγραψαν ο παραλήπτης, ο υπάλληλος και ο Simon Silver.",
+                    false));
 
+    private final Set<String> collected = new HashSet<>();
+    private boolean stationVerified;
+    private Double arrivalTemperature;
+    private boolean coldTemperatureFound;
     private AlpsPuzzles puzzles;
+
+    public record Question(String id, String npcId, String npc, String prompt, boolean requiresEvidence,
+                           String findingId) { }
+
+    public record Reply(String id, String npcId, String npc, String statement) { }
+
+    public record Turn(int status, Reply reply) { }
+
+    public record Finding(String id, String npcId, String npc, String statement, boolean contradiction) { }
+
+    private static Dialogue secondary(String npcId, String npc, String topic, String prompt, String statement) {
+        return new Dialogue(npcId + "-" + topic, npcId, npc, prompt, statement, "", false);
+    }
+
+    private record Dialogue(String id, String npcId, String npc, String prompt, String statement, String evidence,
+                            boolean awardsFinding) {
+        Dialogue(String id, String npcId, String npc, String prompt, String statement, String evidence) {
+            this(id, npcId, npc, prompt, statement, evidence, true);
+        }
+
+        Finding finding() {
+            return new Finding(id, npcId, npc, statement, !evidence.isEmpty());
+        }
+    }
 
     public AlpsPuzzles puzzles(MissionDefinition mission) {
         if (puzzles == null) {
@@ -78,197 +107,114 @@ public final class AlpsInvestigation {
         return puzzles;
     }
 
-    void resetPartialLuggage() {
-        if (puzzles != null) {
-            puzzles.resetPartialLuggage();
-        }
+    public boolean canIdentify() {
+        return collected.contains(ACCESS);
     }
 
-    public void collectPuzzleFinding(String path) {
-        if (puzzles != null && puzzles.solved(path)) {
-            collected.add(path);
-            if (AlpsPuzzles.LUGGAGE.equals(path)) {
-                collected.add("luggage-transfer-slip");
-            }
-        }
+    public boolean canOpenLuggage() {
+        return collected.contains(AlpsPuzzles.IDENTITY) && collected.contains(LUGGAGE_SLIP);
     }
 
-    private boolean stationVerified;
-    private String weatherEvidence;
-
-    public void verifyStation() {
-        stationVerified = true;
+    public boolean canSearchSpiez() {
+        return collected.contains(RESPONSIBILITY) && collected.contains(OLD_STATEMENT);
     }
 
     public boolean stationVerified() {
         return stationVerified;
     }
 
-    public void verifyWeather(String evidence) {
-        if (!collected.contains(TRANSFER)) {
-            weatherEvidence = evidence;
-        }
+    public void verifyStation() {
+        stationVerified = true;
     }
 
-    public boolean acquireTransfer(MissionDefinition mission) {
-        if (weatherEvidence == null || !collected.add(TRANSFER)) {
-            return false;
+    public void verifyWeather(double temperature) {
+        arrivalTemperature = temperature;
+    }
+
+    public boolean coldTemperatureFound() {
+        return coldTemperatureFound;
+    }
+
+    public int selectTemperature(String hour) {
+        if (!"19".equals(hour) || arrivalTemperature == null || arrivalTemperature >= -2) {
+            return 422;
         }
-        collected.add(WEATHER_ID);
+        coldTemperatureFound = true;
+        return 200;
+    }
+
+    public int acquireTransfer(String hour, String record, MissionDefinition mission) {
+        if (!"cold-office".equals(record) || selectTemperature(hour) != 200) {
+            return 422;
+        }
+        if (!collected.add(TRANSFER)) {
+            return 409;
+        }
         puzzles(mission).recordTransfer();
-        return true;
+        return 200;
     }
 
-    public void acquireArchive() {
-        ARCHIVE.forEach(finding -> collected.add(finding.id()));
+    public void collectIdentity() {
+        collected.add(AlpsPuzzles.IDENTITY);
     }
 
-    private final Set<String> collected = new LinkedHashSet<>();
-
-    private final Set<String> asked = new HashSet<>();
-
-    private final Map<String, Round> rounds = new HashMap<>();
-
-    private record Round(int revision, boolean blocked, boolean complete, String lastQuestion) {
-    }
-
-    public record Question(String id, String npcId, String npc, String prompt, boolean requiresEvidence,
-                           int revision, boolean blocked, boolean complete, boolean asked, String findingId) {
-    }
-
-    public record Reply(String id, String npcId, String npc, String statement) {
-    }
-
-    public record Turn(int status, Reply reply) {
-    }
-
-    private static Dialogue neutral(String id, Npc npc, String prompt, String statement) {
-        return new Dialogue(id, npc, prompt, statement, "", false, "");
-    }
-
-    private static Dialogue equivalent(String id, Npc npc, String prompt, String statement) {
-        return new Dialogue(id, npc, prompt, statement, "", false, npc.id);
-    }
-
-    public record Finding(String id, String npcId, String npc, String statement, boolean contradiction) {
-    }
-
-    private enum Npc {
-        BRUCE("bruce", "Bruce Blue"),
-        CLARA("clara", "Clara Crimson"),
-        VINCENT("vincent", "Vincent Violet"),
-        GRETA("greta", "Greta Grey"),
-        OLIVER("oliver", "Oliver Olive"),
-        SIMON("simon", "Simon Silver");
-
-        private final String id;
-        private final String displayName;
-
-        Npc(String id, String displayName) {
-            this.id = id;
-            this.displayName = displayName;
+    public int examine(String id) {
+        boolean available = switch (id) {
+            case LUGGAGE_SLIP, WARRANT -> collected.contains(AlpsPuzzles.IDENTITY);
+            case RESPONSIBILITY, OLD_STATEMENT -> puzzles != null && puzzles.solved(AlpsPuzzles.LUGGAGE);
+            default -> false;
+        };
+        if (!available) {
+            return 403;
         }
-    }
-
-    private record Dialogue(String id, Npc npc, String prompt, String statement, String evidence,
-                            boolean contradiction, String findingId) {
-        Dialogue(String id, Npc npc, String prompt, String statement, String evidence, boolean contradiction) {
-            this(id, npc, prompt, statement, evidence, contradiction, id);
-        }
-
-        String roundId() {
-            return evidence.isEmpty() ? npc.id : id;
-        }
-
-        Question question(Round round, boolean asked) {
-            return new Question(id, npc.id, npc.displayName, prompt, !evidence.isEmpty(),
-                    round.revision(), round.blocked(), round.complete(), asked,
-                    round.complete() && id.equals(round.lastQuestion()) ? findingId : "");
-        }
-
-        Finding finding() {
-            return new Finding(id, npc.id, npc.displayName, statement, contradiction);
-        }
+        return collected.add(id) ? 200 : 409;
     }
 
     public List<Question> questions() {
         return DIALOGUES.stream().filter(this::available)
-                .map(dialogue -> dialogue.question(round(dialogue), asked.contains(dialogue.id()))).toList();
-    }
-
-    public List<Finding> findings() {
-        var findings = new java.util.ArrayList<>(DIALOGUES.stream()
-                .filter(dialogue -> collected.contains(dialogue.id())).map(Dialogue::finding).toList());
-        if (collected.contains(AlpsPuzzles.IDENTITY)) {
-            findings.add(new Finding(AlpsPuzzles.IDENTITY, "", "Έγγραφα ταυτότητας",
-                    "Η καρτέλα του William White και η εγγραφή B-14 ανήκουν στο ίδιο πρόσωπο: Richard Red.", false));
-        }
-        if (collected.contains(AlpsPuzzles.LUGGAGE)) {
-            findings.add(new Finding(AlpsPuzzles.LUGGAGE, "", "Δελτίο συμβάντος Κ-17",
-                    "«Θανούσα: Vera Violet. Συμβάν προ πενταετίας. Η τεχνική έκθεση φυλάσσεται χωριστά.»", false));
-        }
-        if (collected.contains("luggage-transfer-slip")) {
-            findings.add(new Finding("luggage-transfer-slip", "", "Απόδειξη παραλαβής φακέλου",
-                    "«Παραλήφθηκε αντίγραφο του φακέλου Κ-17. Κωδικός παραλήπτη: B-14. "
-                            + "Πρωτότυπο: κεντρικό αρχείο.»", false));
-        }
-        if (puzzles != null && puzzles.solved(AlpsPuzzles.TIMELINE)) {
-            findings.add(new Finding(AlpsPuzzles.TIMELINE, "", "Χρονολόγιο βάρδιας",
-                    "19:00 · Κίνηση πόρτας αποσκευών. 19:14 · Παραλαβή LS-07/SPZ στο Spiez. "
-                            + "19:30 · Συνάντηση στον διάδρομο. 19:32 · Συναγερμός. "
-                            + "19:34 · Ο White βρέθηκε πεσμένος δίπλα στις αποσκευές. Ώρα Ελβετίας.", false));
-            findings.add(new Finding("timeline-eyewitness", "", "Κατάθεση συνοδού",
-                    "«Στο Spiez συνόδευσα πίσω στο τρένο τον επιβάτη που είχε μόλις παραλάβει τη θήκη "
-                            + "γυαλιών στο γραφείο (LS-07/SPZ). Αργότερα, δίπλα στις αποσκευές, "
-                            + "είδα τον ίδιο επιβάτη να σπρώχνει τον White. Ειδοποίησα τον ελεγκτή.»", false));
-            findings.add(new Finding("timeline-response", "", "Αναφορά ελεγκτή και πρώτων βοηθειών",
-                    "Ο Simon Silver βρήκε τον White στον διάδρομο δίπλα στις αποσκευές. "
-                            + "Σύμφωνα με τις πρώτες βοήθειες, το τραύμα στο κεφάλι ταιριάζει με πτώση.", false));
-        }
-        if (collected.contains(TRANSFER)) {
-            findings.add(new Finding(WEATHER_ID, "", "Θερμοκρασία στο Spiez", weatherEvidence, false));
-            findings.add(RECEIPT);
-        }
-        ARCHIVE.stream().filter(finding -> collected.contains(finding.id())).forEach(findings::add);
-        return findings;
-    }
-
-    public Turn act(String id, String evidence, int revision, boolean reconsider) {
-        Dialogue dialogue = DIALOGUES.stream().filter(candidate -> candidate.id().equals(id))
-                .filter(this::available).findFirst().orElse(null);
-        if (dialogue == null) {
-            return new Turn(400, null);
-        }
-        Round round = round(dialogue);
-        if (revision != round.revision() || round.complete() || reconsider != round.blocked()) {
-            return new Turn(409, null);
-        }
-        if (reconsider) {
-            rounds.put(dialogue.roundId(), new Round(revision + 1, false, false, round.lastQuestion()));
-            return new Turn(200, null);
-        }
-        if (dialogue.evidence().isEmpty() ? !evidence.isEmpty() : !collected.contains(evidence)) {
-            return new Turn(400, null);
-        }
-        boolean relevant = dialogue.evidence().equals(evidence);
-        boolean awarded = relevant && !dialogue.findingId().isEmpty();
-        if (awarded) {
-            collected.add(dialogue.findingId());
-        }
-        asked.add(id);
-        rounds.put(dialogue.roundId(), new Round(revision + 1, !awarded, awarded, id));
-        String answer = relevant ? dialogue.statement() : dialogue.npc() == Npc.VINCENT
-                ? "Αυτό το τεκμήριο δεν δείχνει ότι σηκώθηκα από τη θέση μου."
-                : "Η κατάθεση αυτή δεν λέει ποιος ξεκλείδωσε την πόρτα.";
-        return new Turn(200, new Reply(id, dialogue.npc().id, dialogue.npc().displayName, answer));
-    }
-
-    private Round round(Dialogue dialogue) {
-        return rounds.getOrDefault(dialogue.roundId(), new Round(0, false, false, ""));
+                .map(item -> new Question(item.id(), item.npcId(), item.npc(), item.prompt(),
+                        !item.evidence().isEmpty(), collected.contains(item.id()) ? item.id() : ""))
+                .toList();
     }
 
     private boolean available(Dialogue dialogue) {
-        return dialogue.evidence().isEmpty()
-                || (collected.contains(dialogue.evidence()) && collected.contains(dialogue.npc().id));
+        return switch (dialogue.id()) {
+            case ACCESS -> DIALOGUES.stream().filter(item -> item.awardsFinding() && item.evidence().isEmpty())
+                    .allMatch(item -> collected.contains(item.id()));
+            case FALSE_ALIBI -> collected.contains(TRANSFER);
+            default -> true;
+        };
+    }
+
+    public List<Finding> findings() {
+        var findings = new java.util.ArrayList<Finding>();
+        DIALOGUES.stream().filter(item -> !FALSE_ALIBI.equals(item.id()) && collected.contains(item.id()))
+                .map(Dialogue::finding).forEach(findings::add);
+        DOCUMENTS.stream().filter(item -> collected.contains(item.id())).forEach(findings::add);
+        DIALOGUES.stream().filter(item -> FALSE_ALIBI.equals(item.id()) && collected.contains(item.id()))
+                .map(Dialogue::finding).forEach(findings::add);
+        return List.copyOf(findings);
+    }
+
+    public Turn act(String id, String evidence) {
+        Dialogue dialogue = DIALOGUES.stream().filter(item -> item.id().equals(id) && available(item))
+                .findFirst().orElse(null);
+        if (dialogue == null || (!evidence.isEmpty() && !collected.contains(evidence))
+                || dialogue.evidence().isEmpty() != evidence.isEmpty()) {
+            return new Turn(400, null);
+        }
+        if (collected.contains(id)) {
+            return new Turn(409, null);
+        }
+        String statement = dialogue.statement();
+        if (dialogue.evidence().equals(evidence)) {
+            if (dialogue.awardsFinding()) {
+                collected.add(id);
+            }
+        } else {
+            statement = ACCESS.equals(id) ? "Αυτό δεν δείχνει ότι άνοιξα την πόρτα."
+                    : "Αυτό δεν δείχνει ότι σηκώθηκα από τη θέση μου.";
+        }
+        return new Turn(200, new Reply(id, dialogue.npcId(), dialogue.npc(), statement));
     }
 }

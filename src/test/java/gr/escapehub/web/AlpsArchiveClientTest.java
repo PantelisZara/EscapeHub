@@ -33,7 +33,6 @@ class AlpsArchiveClientTest {
         var weather = client.weather(client.canonicalStation());
         assertThat(weather.source()).isEqualTo("live");
         assertThat(weather.values().get(19)).isEqualTo(-3.1);
-        assertThat(AlpsArchiveClient.weatherEvidence(weather)).contains("Open-Meteo, από την υπηρεσία", "-3,1 °C");
         assertThat(client.lookup("Spiez")).isEqualTo(stations);
         assertThat(client.weather(client.canonicalStation())).isEqualTo(weather);
         assertThat(requests).hasValue(2);
@@ -61,9 +60,6 @@ class AlpsArchiveClientTest {
             var client = new AlpsArchiveClient(true, url -> { throw failure; });
             assertThat(client.lookup("Spiez").source()).isEqualTo("archive");
             assertThat(client.weather(client.canonicalStation()).values().get(19)).isEqualTo(-3.1);
-            assertThat(client.correctTransfer("19", "cold-office")).isTrue();
-            assertThat(client.correctTransfer("20", "cold-office")).isFalse();
-            assertThat(client.correctTransfer("19", "standard-train")).isFalse();
         }
     }
 

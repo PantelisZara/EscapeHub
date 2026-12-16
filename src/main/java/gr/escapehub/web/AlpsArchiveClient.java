@@ -91,20 +91,7 @@ final class AlpsArchiveClient {
         return canonical.equals(station);
     }
 
-    private static final int TRANSFER_HOUR = 19;
-    private static final int COLD_THRESHOLD = -2;
-
-    boolean correctTransfer(String hour, String record) {
-        return Integer.toString(TRANSFER_HOUR).equals(hour) && "cold-office".equals(record)
-                && archivedWeather.get(TRANSFER_HOUR) < COLD_THRESHOLD;
-    }
-
-    static String weatherEvidence(Results<Double> result) {
-        String source = result.source().equals("live") ? "από την υπηρεσία" : "από αποθηκευμένα δεδομένα";
-        return "Στο Spiez στις " + TRANSFER_HOUR + ":00, η εκτίμηση ήταν "
-                + result.values().get(TRANSFER_HOUR).toString().replace('.', ',') + " °C (Open-Meteo, " + source + "). "
-                + "Στην ιστορία, κάτω από " + COLD_THRESHOLD + " °C οι παραλαβές γίνονταν στο στεγασμένο γραφείο.";
-    }
+    static final int TRANSFER_HOUR = 19;
 
     private String fetch(String url) throws IOException {
         synchronized (cache) {

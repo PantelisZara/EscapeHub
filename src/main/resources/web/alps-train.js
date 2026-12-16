@@ -39,11 +39,17 @@ function updateMotionLabel() {
   trainMotion.textContent = trainVideo.paused ? 'Αναπαραγωγή κίνησης' : 'Παύση κίνησης';
 }
 
+let motionRequested = !reducedMotion.matches;
+function updateTrainPlayback() {
+  if (motionRequested && !document.hidden) void playTrain();
+  else trainVideo.pause();
+}
+
 trainMotion.hidden = false;
 updateMotionLabel();
 trainMotion.addEventListener('click', () => {
-  if (trainVideo.paused) playTrain();
-  else trainVideo.pause();
+  motionRequested = trainVideo.paused;
+  updateTrainPlayback();
 });
 trainVideo.addEventListener('play', updateMotionLabel);
 trainVideo.addEventListener('pause', updateMotionLabel);
@@ -51,8 +57,11 @@ trainVideo.addEventListener('error', () => {
   trainVideo.hidden = true;
   trainMotion.hidden = true;
 });
-reducedMotion.addEventListener('change', event => { if (event.matches) trainVideo.pause(); });
-if (!reducedMotion.matches) playTrain();
+reducedMotion.addEventListener('change', event => {
+  if (event.matches) motionRequested = false;
+  updateTrainPlayback();
+});
+updateTrainPlayback();
 
 const trainPanel = document.querySelector('#train-panel');
 const panelSections = trainPanel.querySelectorAll(':scope > section');
@@ -127,7 +136,7 @@ function openTrainPanel(trigger, title) {
   feedback.hidden = section !== suspects;
   finishDialogue();
   if (!trainPanel.open) trainPanel.show();
-  trainPanel.scrollTop = 0;
+  window.scrollTo(0, 0);
   trainPanel.querySelector('header button').focus({ preventScroll: true });
   if (!feedback.hidden || section.classList.contains("physical-panel")) loadInterrogation();
 }
@@ -170,7 +179,7 @@ function showDialogue(finding, animate = false) {
 function showEvidenceForm(question) {
   evidenceQuestion = question;
   evidenceSelect.replaceChildren(new Option('Επίλεξε τεκμήριο', ''),
-    ...investigation.findings.map(finding => new Option(finding.npc + ' — ' + finding.statement, finding.id)));
+    ...investigation.findings.map(finding => new Option(findingTitle(finding), finding.id)));
   updateEvidenceSpeaker();
   evidenceForm.hidden = false;
   evidenceSelect.focus();
@@ -185,26 +194,61 @@ function updateEvidenceSpeaker() {
   if (selected.npcId) evidenceSpeaker.prepend(emblem(selected.npcId));
 }
 
+const journalGroups = [
+  ['◈', 'Ταυτοποίηση', ['passenger-identity', 'search-warrant', 'luggage-transfer-slip']],
+  ['▤', 'Η βαλίτσα', ['k17-technical-report', 'k17-next-of-kin']],
+  ['◷', 'Το άλλοθι', ['spiez-transfer-receipt', 'vincent-spiez']]
+];
+const journalTitles = {
+  clara: 'Κατάθεση Clara',
+  'simon-access': 'Πρόσβαση στις αποσκευές',
+  vincent: 'Άλλοθι Vincent',
+  'vincent-spiez': 'Ψεύτικο άλλοθι Vincent'
+};
+
+function findingTitle(finding) {
+  return journalTitles[finding.id] ?? (finding.npcId ? 'Κατάθεση ' + finding.npc.split(' ')[0] : finding.npc);
+}
+
+function vincentNeedsEvidence() {
+  const hasFinding = id => investigation.findings.some(finding => finding.id === id);
+  return hasFinding('spiez-transfer-receipt') && !hasFinding('vincent-spiez');
+}
+
+function vincentPrompt() {
+  const mark = document.createElement('span');
+  mark.className = 'vincent-prompt';
+  mark.textContent = '?';
+  mark.title = 'Δείξε την απόδειξη στον Vincent';
+  mark.setAttribute('aria-label', mark.title);
+  return mark;
+}
+
 function renderJournal() {
   const scroll = journal.scrollTop;
   const { findings } = investigation;
   document.querySelector('#journal-empty').hidden = findings.length > 0;
   document.querySelector('#journal-count').textContent = findings.length === 1
     ? '1 καταγραφή' : findings.length + ' καταγραφές';
-  const groups = new Map();
-  for (const finding of findings) {
-    const group = finding.npcId || finding.id;
-    if (!groups.has(group)) groups.set(group, []);
-    groups.get(group).push(finding);
-  }
-  document.querySelector('#interrogation-findings').replaceChildren(...Array.from(groups, ([npcId, entries]) => {
+  const groupedIds = journalGroups.flatMap(([, , ids]) => ids);
+  const groups = [['◉', 'Καταθέσεις υπόπτων', findings.filter(finding => !groupedIds.includes(finding.id))],
+    ...journalGroups.map(([icon, title, ids]) => [icon, title,
+      ids.map(id => findings.find(finding => finding.id === id)).filter(Boolean)])];
+  document.querySelector('#interrogation-findings').replaceChildren(...groups.filter(([, , entries]) => entries.length)
+    .map(([icon, title, entries]) => {
     const item = document.createElement('li');
-    item.dataset.npc = entries[0].npcId;
     const label = document.createElement('h3');
-    if (entries[0].npcId) label.append(emblem(npcId));
-    label.append(entries[0].npc);
+    const symbol = document.createElement('span');
+    symbol.setAttribute('aria-hidden', 'true');
+    symbol.textContent = icon;
+    label.append(symbol, title);
     item.append(label);
     for (const finding of entries) {
+      const heading = document.createElement('h4');
+      if (finding.npcId) heading.append(emblem(finding.npcId));
+      heading.append(findingTitle(finding));
+      if (finding.id === 'vincent' && vincentNeedsEvidence()) heading.append(vincentPrompt());
+      item.append(heading);
       const statement = document.createElement('p');
       statement.textContent = finding.statement;
       if (finding.contradiction || unreadFindings.has(finding.id)) {
@@ -227,13 +271,12 @@ function questionCard(question, findings) {
   card.className = 'interrogation-question';
   card.dataset.question = question.id;
   card.textContent = question.prompt;
-  if (finding || question.asked || question.requiresEvidence) {
+  if (finding) {
     const label = document.createElement('small');
-    label.textContent = finding ? 'Καταγράφηκε' : question.asked ? 'Ρωτήθηκε' : 'Παρουσίαση τεκμηρίου';
+    label.textContent = 'Καταγράφηκε';
     card.append(label);
+    card.classList.add('asked');
   }
-  if (finding || question.asked) card.classList.add('asked');
-  card.disabled = !finding && (question.complete || question.blocked);
   card.setAttribute('aria-pressed', String(activeQuestion === question.id));
   card.addEventListener('click', () => {
     if (finding) {
@@ -245,7 +288,7 @@ function questionCard(question, findings) {
     } else if (question.requiresEvidence) {
       showEvidenceForm(question);
     } else {
-      loadInterrogation(new URLSearchParams({ question: question.id, revision: question.revision }));
+      loadInterrogation(new URLSearchParams({ question: question.id }));
     }
   });
   return card;
@@ -267,17 +310,7 @@ function renderScene() {
     Array.from(questionsPanel.children).find(button => button.dataset.question === focusedQuestion)
       ?.focus({ preventScroll: true });
   }
-  const blocked = available.find(question => question.blocked);
-  if (blocked) {
-    const reconsider = document.createElement('button');
-    reconsider.type = 'button';
-    reconsider.className = 'secondary-button';
-    reconsider.textContent = 'Ξανασκέψου την ερώτηση';
-    reconsider.addEventListener('click', () => loadInterrogation(new URLSearchParams({
-      question: blocked.id, revision: blocked.revision, action: 'reconsider'
-    })));
-    questionsPanel.append(reconsider);
-  }
+
 }
 
 function renderNpcs() {
@@ -293,18 +326,22 @@ function renderNpcs() {
     label.className = 'npc-name';
     label.textContent = name;
     button.append(emblem(npcId), label);
+    const needsReceipt = npcId === 'vincent' && vincentNeedsEvidence();
+    if (needsReceipt) label.append(vincentPrompt());
     const asked = investigation.findings.filter(finding => finding.npcId === npcId);
     const followUp = investigation.questions.some(question => question.npcId === npcId
       && question.requiresEvidence && !asked.some(finding => finding.id === question.id));
     const isNew = asked.some(finding => unreadFindings.has(finding.id));
-    const marks = [followUp && ['↗', 'Διαθέσιμη συνέχεια'], isNew && ['•', 'Νέο εύρημα'],
+    const marks = [followUp && !needsReceipt && ['↗', 'Διαθέσιμη συνέχεια'], isNew && ['•', 'Νέο εύρημα'],
       asked.length > 0 && ['✓', 'Κατάθεση καταγράφηκε']].filter(Boolean);
     const markers = document.createElement('span');
     markers.className = 'npc-marks';
     markers.setAttribute('aria-hidden', 'true');
     markers.textContent = marks.map(([symbol]) => symbol).join(' ');
     button.append(markers);
-    button.setAttribute('aria-description', marks.map(([, description]) => description).join('. '));
+    const descriptions = marks.map(([, description]) => description);
+    if (needsReceipt) descriptions.push('Δείξε την απόδειξη στον Vincent');
+    button.setAttribute('aria-description', descriptions.join('. '));
     button.setAttribute('aria-pressed', String(npcId === activeNpc));
     button.addEventListener('click', () => {
       if (npcId === activeNpc) return;
@@ -325,6 +362,65 @@ function renderNpcs() {
   if (restoreFocus) npcList.querySelector('[aria-pressed="true"]')?.focus();
 }
 
+const carriageNotices = document.querySelector('#carriage-notices');
+const noticeByFinding = {
+  'simon-access': ['train-suspects', 'Βρέθηκε αντίφαση', true],
+  'passenger-identity': ['train-belongings', 'Ταυτότητα επιβεβαιώθηκε'],
+  'luggage-transfer-slip': ['train-luggage', 'Βρέθηκε το απόκομμα'],
+  'spiez-transfer-receipt': ['train-records', 'Βρέθηκε η απόδειξη'],
+  'vincent-spiez': ['train-suspects', 'Βρέθηκε αντίφαση', true]
+};
+function positionCarriageNotices() {
+  for (const group of carriageNotices.children) {
+    const marker = document.querySelector('[aria-controls="' + group.dataset.carriage + '"] .carriage-marker');
+    const box = marker.getBoundingClientRect();
+    const margin = group.offsetWidth / 2 + 8;
+    const left = Math.max(margin, Math.min(box.x + box.width / 2, window.innerWidth - margin));
+    const top = Math.min(box.bottom + 5, window.innerHeight - group.offsetHeight - 8);
+    group.style.left = left + 'px';
+    group.style.top = Math.max(8, top) + 'px';
+  }
+}
+
+function showCarriageNotice(section, message, alert) {
+  let group = carriageNotices.querySelector('[data-carriage="' + section + '"]');
+  if (!group) {
+    group = document.createElement('div');
+    group.className = 'carriage-notice-group';
+    group.dataset.carriage = section;
+    carriageNotices.append(group);
+  }
+  const notice = document.createElement('div');
+  notice.className = 'carriage-notice';
+  notice.classList.toggle('contradiction', Boolean(alert));
+  const title = document.createElement('span');
+  title.textContent = document.querySelector('.train-carriages [aria-controls="' + section + '"]').getAttribute('aria-label');
+  const label = document.createElement('strong');
+  label.textContent = message;
+  notice.append(title, label);
+  group.append(notice);
+  if (!carriageNotices.matches(':popover-open')) carriageNotices.showPopover();
+  positionCarriageNotices();
+  setTimeout(() => {
+    notice.remove();
+    if (!group.childElementCount) group.remove();
+    if (!carriageNotices.childElementCount && carriageNotices.matches(':popover-open')) carriageNotices.hidePopover();
+  }, 4200);
+}
+
+function notifyDiscovery(previous, discovered) {
+  const notices = discovered.map(finding => noticeByFinding[finding.id]).filter(Boolean);
+  if (!previous.physical.luggageSolved && investigation.physical.luggageSolved) {
+    notices.push(['train-luggage', 'Η βαλίτσα άνοιξε']);
+  }
+  if (!previous.coldTemperatureFound && investigation.coldTemperatureFound) {
+    notices.push(['train-records', 'Θερμοκρασία < −2 °C βρέθηκε', true]);
+  }
+  for (const notice of notices) showCarriageNotice(...notice);
+}
+
+window.addEventListener('resize', positionCarriageNotices);
+
 let pollingInvestigation = false;
 let pendingAction;
 
@@ -341,12 +437,10 @@ async function loadInterrogation(body, quiet = false) {
   if (!quiet) trainPanel.setAttribute('aria-busy', 'true');
   const questionId = body?.get('question');
   const puzzle = body?.get('puzzle');
-  const physicalStatus = puzzle === 'timeline' ? timelineFeedback : document.querySelector(puzzle === 'luggage' || (!puzzle && !luggagePanel.hidden)
-    ? '#luggage-feedback' : '#identity-feedback');
+  const physicalStatus = document.querySelector(luggagePanel.hidden ? '#identity-feedback' : '#luggage-feedback');
   const requestedNpc = activeNpc;
   if (!quiet) {
     retry.hidden = true;
-    status.classList.remove('finding-notice', 'contradiction');
     status.textContent = 'Φόρτωση καταθέσεων…';
   }
   try {
@@ -358,7 +452,7 @@ async function loadInterrogation(body, quiet = false) {
       status.textContent = 'Η ερώτηση ή το τεκμήριο δεν είναι διαθέσιμα.';
       return;
     }
-    if (response.status === 401 || (response.status === 403 && !puzzle)) {
+    if (response.status === 401 || (response.status === 403 && !body)) {
       const message = response.status === 401
         ? 'Η σύνδεσή σου έληξε. Συνδέσου ξανά από τις Αποστολές.'
         : 'Η έρευνα δεν είναι ενεργή. Επίστρεψε στην επιλογή ρόλων.';
@@ -368,38 +462,35 @@ async function loadInterrogation(body, quiet = false) {
       retry.hidden = false;
       return;
     }
-    const puzzleError = puzzle && [400, 403, 422].includes(response.status);
-    if (!response.ok && response.status !== 409 && !puzzleError) throw new Error('Interrogation HTTP ' + response.status);
+    if (!response.ok && ![400, 403, 409, 422].includes(response.status)) {
+      throw new Error('Interrogation HTTP ' + response.status);
+    }
     const previous = investigation;
     investigation = await response.json();
-    document.querySelector('#alps-terminal').hidden = !investigation.canResearch;
-    document.querySelector('#terminal-role').hidden = investigation.canResearch;
     if (JSON.stringify(previous.physical) !== JSON.stringify(investigation.physical)) {
       renderPhysical(investigation.physical);
     }
-    updateTimelineControls();
+    renderExaminedDocuments();
+    updateTerminalControls();
     journalStatus.textContent = '';
     if (puzzle) {
-      physicalStatus.textContent = puzzle === 'timeline'
-        ? response.status === 422 ? 'Η σειρά δεν συμφωνεί με τις καταγραφές. Δοκίμασε ξανά.'
-          : response.status === 403 ? 'Ο Αρχειοθέτης ελέγχει τη σειρά.'
-          : response.status === 400 ? 'Οι κάρτες δεν αναγνωρίστηκαν.'
-          : 'Το χρονολόγιο καταγράφηκε στο ημερολόγιο.'
-        : puzzle === 'luggage' ? investigation.luggageFeedback
-        : response.status === 422 ? 'Τα πεδία δεν τεκμηριώνουν το ταίριασμα.'
-        : response.status === 409 ? 'Η έρευνα έχει ήδη ενημερωθεί.'
-        : response.status === 400 ? 'Η επιλογή δεν αναγνωρίστηκε.'
-        : 'Η ταυτότητα επαληθεύτηκε. Δες το ημερολόγιο.';
+      physicalStatus.textContent = ({
+        400: 'Η επιλογή δεν αναγνωρίστηκε.',
+        403: 'Αυτή η ενέργεια δεν είναι ακόμα διαθέσιμη στον ρόλο σου.',
+        409: 'Έχει ήδη καταγραφεί.',
+        422: puzzle === 'luggage' ? 'Η βαλίτσα παραμένει κλειστή.' : 'Δεν ταιριάζουν όλα τα στοιχεία.'
+      })[response.status] ?? '';
     }
     const discovered = investigation.findings.filter(finding => !previous.findings.some(item => item.id === finding.id));
     if (previous.canAsk !== undefined) {
       for (const finding of discovered) unreadFindings.add(finding.id);
       updateJournalBadge(discovered);
+      notifyDiscovery(previous, discovered);
     }
     if (!journal.hidden && discovered.length) renderJournal();
     if (!evidenceForm.hidden) {
       for (const finding of discovered) {
-        evidenceSelect.add(new Option(finding.npc + ' — ' + finding.statement, finding.id));
+        evidenceSelect.add(new Option(findingTitle(finding), finding.id));
       }
     }
     const questionsChanged = JSON.stringify(previous.questions) !== JSON.stringify(investigation.questions);
@@ -417,22 +508,12 @@ async function loadInterrogation(body, quiet = false) {
     }
     document.querySelector('#interrogation-role-note').hidden = investigation.canAsk;
     if (investigation.reply) {
-      const answered = investigation.questions.find(question => question.id === questionId);
-      const finding = investigation.findings.find(item => item.id === answered?.findingId);
-      const isNew = finding && !previous.findings.some(item => item.id === finding.id);
       if (activeNpc === requestedNpc) {
         activeQuestion = questionId;
-        document.querySelector('#interrogation-brief').open = false;
         evidenceForm.hidden = true;
         showDialogue(investigation.reply, trainPanel.open && !suspects.hidden);
       }
-      if (isNew) {
-        const contradiction = finding.contradiction;
-        status.dataset.npc = finding.npcId;
-        status.textContent = contradiction ? 'Αποκαλύφθηκε αντίφαση' : 'Νέο εύρημα στο ημερολόγιο';
-        status.classList.add('finding-notice');
-        if (contradiction) status.classList.add('contradiction');
-      }
+
     }
     if (questionsChanged || investigation.reply) renderScene();
     if (investigation.reply && activeNpc === requestedNpc && trainPanel.open && !suspects.hidden) dialogue.focus({ preventScroll: true });
@@ -508,7 +589,7 @@ evidenceSelect.addEventListener('change', updateEvidenceSpeaker);
 evidenceForm.addEventListener('submit', event => {
   event.preventDefault();
   loadInterrogation(new URLSearchParams({
-    question: evidenceQuestion.id, revision: evidenceQuestion.revision, evidence: evidenceSelect.value
+    question: evidenceQuestion.id, evidence: evidenceSelect.value
   }));
 });
 
@@ -516,70 +597,58 @@ const identityPanel = document.querySelector('#train-belongings');
 const luggagePanel = document.querySelector('#train-luggage');
 const documents = document.querySelector('#alps-documents');
 const compare = document.querySelector('#compare-documents');
-const fieldLabels = { birth: 'Ημερομηνία γέννησης', mark: 'Σημάδι στο χαρτί', seal: 'Σφραγίδα' };
-const luggageControls = document.querySelectorAll('#luggage-case button');
+const fieldLabels = { birth: 'Ημερομηνία γέννησης', signature: 'Υπογραφή', health: 'Υγεία και φάρμακο' };
 
 function selectedFields(card) {
   return Array.from(card?.querySelectorAll('[aria-pressed="true"]') ?? [], button => button.dataset.field).join(',');
 }
 
-const documentMarks = {
-  'Λοξή διπλή γραμμή': 'M12 28Q24 21 42 13 M17 35Q25 30 39 22',
-  'Κύκλος με τελεία': 'M15 24Q15 12 28 12Q42 12 42 24Q42 36 28 36Q15 36 15 24 M28 24h1'
+const signatures = {
+  white: ['M7 29q9-22 8-7t13-2q3-6 2 3t18-4l22 4 M20 34l48-4', 'Πλατιά υπογραφή με μία γραμμή από κάτω'],
+  blue: ['M6 22q19-22 16-9t-6 17q-2 7 11 2l9-10q4-8 9 2l15 3', 'Στρογγυλή υπογραφή χωρίς γραμμή'],
+  silver: ['M7 29q9-22 8-7t13-2q3-6 2 3t18-4l22 4 M20 34l48-4 M27 39l37-2', 'Πλατιά υπογραφή με δύο γραμμές από κάτω']
 };
 
-function documentImprint(field, value) {
+function documentSignature(value) {
+  const [shape, description] = signatures[value];
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
+  const path = document.createElementNS(ns, 'path');
   svg.setAttribute('viewBox', '0 0 80 46');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.classList.add('document-imprint', field);
-  if (field === 'mark') {
-    const path = document.createElementNS(ns, 'path');
-    path.setAttribute('d', documentMarks[value] ?? '');
-    svg.append(path);
-  } else {
-    const frame = document.createElementNS(ns, 'rect');
-    frame.setAttribute('x', '5');
-    frame.setAttribute('y', '7');
-    frame.setAttribute('width', '70');
-    frame.setAttribute('height', '32');
-    frame.setAttribute('rx', '3');
-    const serial = document.createElementNS(ns, 'text');
-    serial.setAttribute('x', '40');
-    serial.setAttribute('y', '28');
-    serial.textContent = value;
-    svg.append(frame, serial);
-  }
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', description);
+  svg.classList.add('document-imprint');
+  path.setAttribute('d', shape);
+  svg.append(path);
   return svg;
 }
 
 function renderDocuments(records) {
   documents.replaceChildren(...records.map(record => {
     const card = document.createElement('article');
+    const reference = record.id === 'passenger';
     card.className = 'alps-document';
     card.dataset.record = record.id;
     const provenance = document.createElement('span');
     provenance.className = 'document-provenance';
-    provenance.textContent = record.id === 'passenger' ? 'Γραφείο επιβίβασης' : 'Αρχείο ανανεώσεων · Αντίγραφο';
+    provenance.textContent = reference ? 'Ιατρικό βιβλιάριο' : 'Εγγραφή αρχείου ταυτοποίησης';
     const title = document.createElement('h4');
     title.textContent = record.title;
     const fields = document.createElement('div');
     fields.className = 'alps-document-fields';
     for (const [field, label] of Object.entries(fieldLabels)) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.dataset.field = field;
-      button.setAttribute('aria-pressed', 'false');
+      const button = document.createElement(reference ? 'div' : 'button');
+      if (reference) {
+        button.className = 'document-reference';
+      } else {
+        button.type = 'button';
+        button.dataset.field = field;
+        button.setAttribute('aria-pressed', 'false');
+      }
       const caption = document.createElement('small');
       caption.textContent = label;
       button.append(caption);
-      if (field === 'birth') {
-        button.append(record[field]);
-      } else {
-        button.append(documentImprint(field, record[field]));
-        button.setAttribute('aria-label', label + ' ' + record[field]);
-      }
+      button.append(field === 'signature' ? documentSignature(record.signature) : record[field]);
       fields.append(button);
     }
     card.append(provenance, title, fields);
@@ -588,16 +657,15 @@ function renderDocuments(records) {
 }
 
 function updateCompare() {
-  const passenger = selectedFields(documents.firstElementChild);
   const archive = selectedFields(documents.querySelector('[data-selected]'));
-  compare.disabled = investigation.physical.identitySolved || !passenger || !archive;
+  compare.disabled = investigation.physical.identitySolved || archive !== Object.keys(fieldLabels).join(',');
 }
 
 documents.addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button) return;
   const card = button.closest('[data-record]');
-  if (card.dataset.record !== 'passenger' && !card.hasAttribute('data-selected')) {
+  if (!card.hasAttribute('data-selected')) {
     const previous = documents.querySelector('[data-selected]');
     previous?.removeAttribute('data-selected');
     previous?.querySelectorAll('[aria-pressed=true]').forEach(field => field.setAttribute('aria-pressed', 'false'));
@@ -611,91 +679,198 @@ compare.addEventListener('click', () => {
   const archive = documents.querySelector('[data-selected]');
   loadInterrogation(new URLSearchParams({
     puzzle: 'identity', record: archive.dataset.record,
-    passenger: selectedFields(documents.firstElementChild), archive: selectedFields(archive)
+    archive: selectedFields(archive)
   }));
 });
 
 function renderPhysical(state) {
-  if (!documents.firstElementChild) renderDocuments(state.documents);
-  updateCompare();
-  document.querySelector('#luggage-preparation').textContent = state.preparation
-    ? 'Ετικέτα βάσης · ' + state.preparation : '';
-  document.querySelector('#luggage-inspection').textContent = state.inspection
-    ? 'Ετικέτα δίσκου · ' + state.inspection : '';
-  const position = {
-    TRANSIT: 'Βάση διπλωμένη · Μεταφορά · Δίσκος μέσα',
-    SUPPORTED: 'Βάση ανοιχτή · Μεταφορά · Δίσκος μέσα',
-    INSPECTION: 'Βάση ανοιχτή · Επιθεώρηση · Δίσκος μέσα',
-    EXTENDED: 'Βάση ανοιχτή · Επιθεώρηση · Δίσκος έξω',
-    OPEN: 'Η θήκη άνοιξε. Τα έγγραφα καταγράφηκαν στο ημερολόγιο.'
-  }[state.luggageState];
-  const progress = document.querySelector('#luggage-progress');
-  if (progress.textContent !== position) progress.textContent = position;
-  const luggageCase = document.querySelector('#luggage-case');
-  luggageCase.dataset.state = state.luggageState;
-  for (const button of luggageControls) {
-    button.disabled = state.luggageSolved || !state[button.dataset.side];
+  document.querySelector('#identity-content').hidden = !state.canIdentify;
+  document.querySelector('#identity-locked').hidden = state.canIdentify;
+  if (state.documents.length && !documents.firstElementChild) renderDocuments(state.documents);
+  for (const id of ['search-warrant', 'luggage-transfer-slip']) {
+    document.querySelector('[data-examine="' + id + '"]').hidden = !state.identitySolved;
   }
-  if (state.identitySolved) {
-    document.querySelector('#identity-feedback').textContent = 'Η ταυτότητα επαληθεύτηκε. Δες το ημερολόγιο.';
+  updateCompare();
+  for (const button of documents.querySelectorAll('button')) button.disabled = state.identitySolved;
+
+  document.querySelector('#luggage-content').hidden = !state.canOpenLuggage;
+  document.querySelector('#luggage-locked').hidden = state.canOpenLuggage;
+  document.querySelector('#luggage-lock').hidden = state.luggageSolved;
+  document.querySelector('#luggage-documents').hidden = !state.luggageSolved;
+  document.querySelector('#luggage-tag').textContent = state.bagTag;
+  document.querySelector('#luggage-hint').hidden = !state.codeHint;
+}
+
+function renderExaminedDocuments() {
+  for (const button of document.querySelectorAll('[data-examine]')) {
+    if (button.disabled) continue;
+    const finding = investigation.findings.find(item => item.id === button.dataset.examine);
+    if (!finding) continue;
+    const source = document.createElement('p');
+    source.className = 'alps-evidence-card';
+    source.textContent = finding.statement;
+    button.after(source);
+    if (button === document.activeElement) {
+      source.tabIndex = -1;
+      source.focus();
+    }
+    button.disabled = true;
   }
 }
 
-for (const button of luggageControls) {
-  button.disabled = true;
+for (const button of document.querySelectorAll('[data-examine]')) {
   button.addEventListener('click', () => loadInterrogation(new URLSearchParams({
-    puzzle: 'luggage', action: button.dataset.action, revision: investigation.physical.revision
+    puzzle: 'examine', record: button.dataset.examine
   })));
 }
 
+const wheels = document.querySelector('#luggage-wheels');
+for (let index = 0; index < 4; index++) {
+  const wheel = document.createElement('div');
+  wheel.className = 'luggage-wheel';
+  const digit = document.createElement('span');
+  let value = 0;
+  digit.textContent = '0';
+  digit.tabIndex = 0;
+  digit.setAttribute('role', 'spinbutton');
+  digit.setAttribute('aria-label', 'Ψηφίο ' + (index + 1));
+  digit.setAttribute('aria-valuemin', '0');
+  digit.setAttribute('aria-valuemax', '9');
+  digit.setAttribute('aria-valuenow', '0');
+
+  function rotate(step) {
+    value = (value + step + 10) % 10;
+    digit.textContent = value;
+    digit.setAttribute('aria-valuenow', value);
+    if (!reducedMotion.matches) {
+      digit.getAnimations().forEach(animation => animation.cancel());
+      digit.animate([{ transform: 'translateY(' + (step * 35) + '%)', opacity: .35 },
+        { transform: 'translateY(0)', opacity: 1 }], 140);
+    }
+  }
+
+  for (const step of [1, -1]) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = step > 0 ? '▴' : '▾';
+    button.setAttribute('aria-label', (step > 0 ? 'Αύξηση' : 'Μείωση') + ' ψηφίου ' + (index + 1));
+    button.addEventListener('click', () => rotate(step));
+    wheel.append(button);
+  }
+  digit.addEventListener('keydown', event => {
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    rotate(event.key === 'ArrowUp' ? 1 : -1);
+  });
+  let lastScroll = 0;
+  wheel.addEventListener('wheel', event => {
+    if (!event.deltaY) return;
+    event.preventDefault();
+    if (event.timeStamp - lastScroll < 120) return;
+    lastScroll = event.timeStamp;
+    rotate(event.deltaY < 0 ? 1 : -1);
+  }, { passive: false });
+  let startY;
+  digit.addEventListener('pointerdown', event => {
+    startY = event.clientY;
+    digit.setPointerCapture(event.pointerId);
+  });
+  digit.addEventListener('pointerup', event => {
+    const distance = startY - event.clientY;
+    if (Math.abs(distance) >= 16) rotate(Math.sign(distance));
+  });
+  wheel.children[0].after(digit);
+  wheels.append(wheel);
+}
+
+document.querySelector('#luggage-lock').addEventListener('submit', event => {
+  event.preventDefault();
+  const code = Array.from(wheels.querySelectorAll('[role="spinbutton"]'), digit => digit.textContent).join('');
+  loadInterrogation(new URLSearchParams({ puzzle: 'luggage', code }));
+});
+
 setInterval(() => {
-  const livePanel = trainPanel.open && (!luggagePanel.hidden || !suspects.hidden || !recordsPanel.hidden);
-  if (!document.hidden && (!journal.hidden || livePanel)) loadInterrogation(undefined, true);
-}, 3000);
+  if (!document.hidden) loadInterrogation(undefined, true);
+}, 1100);
+document.addEventListener('visibilitychange', () => {
+  updateTrainPlayback();
+  if (!document.hidden) loadInterrogation(undefined, true);
+});
 
 const terminalStatus = document.querySelector('#terminal-feedback');
 const terminalWeather = document.querySelector('#terminal-weather');
 const terminalReadings = document.querySelector('#terminal-readings');
-const terminalStation = document.querySelector('#terminal-station');
+const terminalStation = document.querySelector('#terminal-station-result');
+const terminalReceipt = document.querySelector('#terminal-receipt');
+const terminalStop = document.querySelector('#terminal-stop');
+const terminalHours = document.querySelector('#terminal-hours');
+
+function updateTerminalControls() {
+  document.querySelector('#alps-terminal').hidden = !investigation.canResearch;
+  document.querySelector('#terminal-role').hidden = investigation.canResearch;
+  const receipt = investigation.findings.find(finding => finding.id === 'spiez-transfer-receipt');
+  document.querySelector('#terminal-search').hidden = Boolean(receipt) || !terminalReadings.hidden;
+  terminalWeather.hidden = Boolean(receipt) || !investigation.stationVerified || !terminalReadings.hidden;
+  terminalReadings.hidden ||= Boolean(receipt);
+  terminalReceipt.hidden = !receipt;
+  if (receipt && !terminalReceipt.firstElementChild) {
+    const title = document.createElement('strong');
+    title.textContent = receipt.npc;
+    const detail = document.createElement('p');
+    detail.textContent = receipt.statement;
+    terminalReceipt.append(title, detail);
+  }
+}
+
+function submitTerminal(body) {
+  return fetch(investigationUrl.replace('/interrogation', '/terminal'), {
+    method: 'POST', signal: AbortSignal.timeout(8000),
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body
+  });
+}
+
+terminalHours.addEventListener('change', async event => {
+  if (event.target.name !== 'hour') return;
+  try {
+    const response = await submitTerminal(new URLSearchParams({ action: 'temperature', hour: event.target.value }));
+    if (response.ok) void loadInterrogation(undefined, true);
+  } catch {
+    terminalStatus.textContent = 'Η επικοινωνία διακόπηκε. Δοκίμασε ξανά.';
+  }
+});
+
 let terminalBusy = false;
 
-for (const action of ['search', 'weather', 'transfer', 'archive']) {
+for (const action of ['search', 'weather', 'transfer']) {
   const form = document.querySelector('#terminal-' + action);
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (terminalBusy) return;
     terminalBusy = true;
-    const submit = form.querySelector('button');
+    const submit = event.submitter ?? form.querySelector('button');
+    const body = new URLSearchParams(new FormData(form, submit));
     submit.disabled = true;
     terminalStatus.textContent = 'Αναζήτηση…';
-    const body = new URLSearchParams(new FormData(form));
     body.set('action', action);
     try {
-      const response = await fetch(investigationUrl.replace('/interrogation', '/terminal'), {
-        method: 'POST', signal: AbortSignal.timeout(8000),
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body
-      });
+      const response = await submitTerminal(body);
       if (!response.ok) {
         terminalStatus.textContent = ({
           403: 'Το τερματικό είναι διαθέσιμο στον Αναλυτή.',
           409: 'Η έρευνα άλλαξε ή το εύρημα έχει ήδη καταγραφεί.',
-          422: 'Τα στοιχεία δεν ταιριάζουν. Έλεγξε τον σταθμό, την ώρα και τον τύπο παραλαβής.',
+          422: 'Έλεγξε την ώρα άφιξης και τον κανόνα παραλαβής.',
           503: 'Η υπηρεσία δεν είναι διαθέσιμη για αυτή την αναζήτηση. Δοκίμασε ξανά.'
         })[response.status] || 'Η αναζήτηση δεν ολοκληρώθηκε.';
         return;
       }
       const result = await response.json();
-      const source = result.source === 'live' ? 'από την υπηρεσία' : 'από αποθηκευμένα δεδομένα';
       terminalStatus.textContent = '';
       if (action === 'search') {
-        terminalStation.replaceChildren(new Option('Επίλεξε σταθμό', ''),
-          ...result.values.map(station => new Option(station.name, station.id)));
-        terminalWeather.hidden = result.values.length === 0;
+        terminalWeather.hidden = !result.verified;
         terminalReadings.hidden = true;
-        document.querySelector('#terminal-station-source').textContent = 'Swiss Transport · ' + source;
-        if (terminalWeather.hidden) terminalStatus.textContent = 'Δεν βρέθηκε σταθμός.';
+        terminalStation.textContent = result.verified ? '✓ ' + result.station : '';
+        if (!result.verified) terminalStatus.textContent = 'Δεν βρέθηκε ο σταθμός του σημειώματος.';
       } else if (action === 'weather') {
-        if (terminalStation.value !== body.get('station')) return;
         const rows = [18, 19, 20].map(hour => {
           const row = document.createElement('tr');
           const label = document.createElement('label');
@@ -711,11 +886,14 @@ for (const action of ['search', 'weather', 'transfer', 'archive']) {
           row.insertCell().textContent = result.values[hour].toLocaleString('el-GR');
           return row;
         });
-        document.querySelector('#terminal-hours').replaceChildren(...rows);
-        document.querySelector('#terminal-weather-source').textContent = 'Open-Meteo · Εκτίμηση για την περιοχή, ' + source + '.';
+        terminalHours.replaceChildren(...rows);
         terminalReadings.hidden = false;
+        if (window.matchMedia('(max-width: 42rem)').matches) terminalStop.open = false;
+        updateTerminalControls();
+        rows[0].querySelector('input').focus({ preventScroll: true });
+        void loadInterrogation(undefined, true);
       } else {
-        terminalStatus.textContent = 'Τα στοιχεία μπήκαν στο ημερολόγιο.';
+        terminalStatus.textContent = 'Ζήτησε από τον Ανακριτή να δείξει την απόδειξη στον Vincent.';
         void loadInterrogation(undefined, true);
       }
     } catch (error) {
@@ -727,73 +905,15 @@ for (const action of ['search', 'weather', 'transfer', 'archive']) {
     }
   });
 }
-terminalStation.addEventListener('change', () => { terminalReadings.hidden = true; });
 
-const recordsPanel = document.querySelector('#train-records');
-const timelineForm = document.querySelector('#timeline-form');
-const timelineCards = document.querySelector('#timeline-cards');
-const timelineFeedback = document.querySelector('#timeline-feedback');
-const timelineMove = document.querySelector('#timeline-move');
-const timelineSubmit = timelineForm.querySelector('button[type="submit"]');
 
-function updateTimelineControls() {
-  const { canArrange, timelineSolved } = investigation;
-  const editable = canArrange && !timelineSolved;
-  document.querySelector('#timeline-role').hidden = canArrange;
-  timelineForm.hidden = timelineSolved;
-  timelineSubmit.disabled = !editable;
-  for (const card of timelineCards.children) {
-    card.classList.toggle('timeline-movable', Boolean(editable));
-    for (const button of card.querySelectorAll('button')) button.disabled = !editable;
+const caseBrief = document.querySelector('#train-case-brief');
+document.querySelector('#open-case-brief').addEventListener('click', () => {
+  caseBrief.showModal();
+  if (carriageNotices.matches(':popover-open')) {
+    carriageNotices.hidePopover();
+    carriageNotices.showPopover();
   }
-  if (timelineSolved) timelineFeedback.textContent = 'Το χρονολόγιο καταγράφηκε στο ημερολόγιο.';
-}
-
-function moveTimelineCard(card, target, after) {
-  target.insertAdjacentElement(after ? 'afterend' : 'beforebegin', card);
-  const position = Array.from(timelineCards.children).indexOf(card) + 1;
-  timelineMove.textContent = card.querySelector('strong').textContent + ' · θέση ' + position + ' από 4';
-}
-
-for (const card of timelineCards.children) {
-  const controls = document.createElement('span');
-  controls.className = 'timeline-controls';
-  for (const [arrow, label, after] of [['↑', 'Πάνω', false], ['↓', 'Κάτω', true]]) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.disabled = true;
-    button.className = 'secondary-button';
-    button.textContent = arrow;
-    button.setAttribute('aria-label', label + ' · ' + card.querySelector('strong').textContent);
-    button.addEventListener('click', () => {
-      const target = after ? card.nextElementSibling : card.previousElementSibling;
-      if (target) {
-        moveTimelineCard(card, target, after);
-        button.focus();
-      }
-    });
-    controls.append(button);
-  }
-  card.append(controls);
-  card.addEventListener('pointerdown', event => {
-    if (event.pointerType !== 'mouse' || event.button !== 0 || event.target.closest('button')
-        || !card.classList.contains('timeline-movable')) return;
-    event.preventDefault();
-    card.setPointerCapture(event.pointerId);
-  });
-  card.addEventListener('pointerup', event => {
-    if (!card.hasPointerCapture(event.pointerId) || !card.classList.contains('timeline-movable')) return;
-    const target = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-card]');
-    if (!target || target === card || target.parentElement !== timelineCards) return;
-    const bounds = target.getBoundingClientRect();
-    moveTimelineCard(card, target, event.clientY > bounds.top + bounds.height / 2);
-  });
-}
-
-timelineForm.addEventListener('submit', event => {
-  event.preventDefault();
-  const order = Array.from(timelineCards.children, card => card.dataset.card).join(',');
-  loadInterrogation(new URLSearchParams({ puzzle: 'timeline', order }));
 });
-
-loadInterrogation();
+caseBrief.showModal();
+void loadInterrogation(undefined, true);
