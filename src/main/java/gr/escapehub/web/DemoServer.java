@@ -29,6 +29,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -432,19 +433,21 @@ public final class DemoServer implements AutoCloseable {
                 respond(exchange, 403, "text/plain", "Analyst role required");
                 return;
             }
-            if ("archive".equals(action) && form.equals(Map.of("action", "archive", "docket", "K-17"))) {
-                run.investigation().acquireArchive();
-                respond(exchange, 200, "application/json", "{}");
+            if (!run.investigation().canSearchSpiez()) {
+                respond(exchange, 403, "application/json", "{}");
                 return;
             }
-            if ("transfer".equals(action) && form.keySet().equals(Set.of("action", "hour", "record"))) {
-                int status = !alpsArchive.correctTransfer(form.get("hour"), form.get("record"))
-                        ? 422 : run.investigation().acquireTransfer(alps) ? 200 : 409;
+            if ("temperature".equals(action) && form.keySet().equals(Set.of("action", "hour"))) {
+                int status = run.investigation().selectTemperature(form.get("hour"));
                 respond(exchange, status, "application/json", "{}");
                 return;
             }
-            if ("weather".equals(action) && (!form.equals(Map.of("action", "weather", "station", AlpsArchiveClient.STATION_ID))
-                    || !run.investigation().stationVerified())) {
+            if ("transfer".equals(action) && form.keySet().equals(Set.of("action", "hour", "record"))) {
+                int status = run.investigation().acquireTransfer(form.get("hour"), form.get("record"), alps);
+                respond(exchange, status, "application/json", "{}");
+                return;
+            }
+            if ("weather".equals(action) && (!form.equals(Map.of("action", "weather")) || !run.investigation().stationVerified())) {
                 respond(exchange, 422, "application/json", "{}");
                 return;
             }
@@ -452,16 +455,17 @@ public final class DemoServer implements AutoCloseable {
 
         Object result;
         boolean verifiedStation = false;
-        String weatherEvidence = null;
+        Double arrivalTemperature = null;
         try {
             if ("search".equals(action) && form.keySet().equals(Set.of("action", "query"))
                     && form.get("query").strip().matches("[\\p{L}0-9 ,.'-]{2,45}")) {
                 var stations = alpsArchive.lookup(form.get("query").strip());
                 verifiedStation = stations.values().stream().anyMatch(alpsArchive::canonical);
-                result = stations;
+                result = Map.of("source", stations.source(), "verified", verifiedStation,
+                        "station", verifiedStation ? alpsArchive.canonicalStation().name() : "");
             } else if ("weather".equals(action)) {
                 var weatherResult = alpsArchive.weather(alpsArchive.canonicalStation());
-                weatherEvidence = AlpsArchiveClient.weatherEvidence(weatherResult);
+                arrivalTemperature = weatherResult.values().get(AlpsArchiveClient.TRANSFER_HOUR);
                 result = weatherResult;
             } else {
                 respond(exchange, 400, "application/json", "{}");
@@ -482,8 +486,8 @@ public final class DemoServer implements AutoCloseable {
             if (verifiedStation) {
                 current.investigation().verifyStation();
             }
-            if (weatherEvidence != null) {
-                current.investigation().verifyWeather(weatherEvidence);
+            if (arrivalTemperature != null) {
+                current.investigation().verifyWeather(arrivalTemperature);
             }
         }
         respond(exchange, 200, "application/json", TERMINAL_JSON.toJson(result));
@@ -524,84 +528,85 @@ public final class DemoServer implements AutoCloseable {
             return;
         }
         AlpsPuzzles puzzles = investigation.puzzles(alps);
-        boolean examiner = roles.contains(Role.DETECTIVE);
-        boolean canArrange = roles.contains(Role.FORENSICS);
+        boolean detective = roles.contains(Role.DETECTIVE);
+        boolean archivist = roles.contains(Role.FORENSICS);
         AlpsInvestigation.Reply reply = null;
-        String luggageFeedback = "";
         int status = 200;
         if (posting) {
             var form = readForm(exchange);
             if (form == null) {
                 return;
             }
-            if ("identity".equals(form.get("puzzle"))) {
-                status = puzzles.compare(form);
-                investigation.collectPuzzleFinding(AlpsPuzzles.IDENTITY);
-            } else if ("luggage".equals(form.get("puzzle"))) {
-                var move = puzzles.move(form, solo, examiner);
-                status = move.status();
-                luggageFeedback = move.feedback();
-                investigation.collectPuzzleFinding(AlpsPuzzles.LUGGAGE);
-            } else if ("timeline".equals(form.get("puzzle"))) {
-                status = puzzles.reconstructTimeline(form, canArrange);
-            } else if (form.containsKey("puzzle")) {
-                status = 400;
+            if (form.containsKey("puzzle")) {
+                status = applyAlpsPuzzle(form, investigation, puzzles, detective, archivist);
             } else if (!canAsk) {
-                respond(exchange, 403, "text/plain", "Interrogation unavailable");
-                return;
-            } else {
-                int revision;
-                try {
-                    revision = Integer.parseInt(form.get("revision"));
-                } catch (NumberFormatException invalidRevision) {
-                    respond(exchange, 400, "text/plain", "Invalid interrogation round");
-                    return;
-                }
-                var turn = investigation.act(form.get("question"), form.getOrDefault("evidence", ""),
-                        revision, "reconsider".equals(form.get("action")));
+                status = 403;
+            } else if (form.keySet().equals(Set.of("question")) || form.keySet().equals(Set.of("question", "evidence"))) {
+                var turn = investigation.act(form.get("question"), form.getOrDefault("evidence", ""));
                 status = turn.status();
                 reply = turn.reply();
+            } else {
+                status = 400;
             }
         }
-        String preparation = solo || !examiner
-                ? "Κράτα τη θήκη ίσια όσο ο δίσκος είναι έξω. "
-                + "Η Επιθεώρηση θέλει ανοιχτή βάση. Η βάση κλείνει μόνο στη Μεταφορά." : "";
-        String inspection = solo || examiner
-                ? "Στη Μεταφορά ο δίσκος μένει μέσα. "
-                + "Το καπάκι ανοίγει όταν ο δίσκος βγει μέχρι τέρμα." : "";
-        String documents = AlpsPuzzles.documents().stream().map(document ->
-                "{\"id\":" + Room.quote(document.id()) + ",\"title\":" + Room.quote(document.title())
-                        + ",\"birth\":" + Room.quote(document.birth()) + ",\"mark\":" + Room.quote(document.mark())
-                        + ",\"seal\":" + Room.quote(document.seal()) + "}")
-                .collect(Collectors.joining(","));
-        String physical = "{\"identitySolved\":" + puzzles.solved(AlpsPuzzles.IDENTITY)
-                + ",\"luggageSolved\":" + puzzles.solved(AlpsPuzzles.LUGGAGE)
-                + ",\"luggageState\":" + Room.quote(puzzles.luggageState().name())
-                + ",\"revision\":" + puzzles.revision()
-                + ",\"documents\":[" + documents + "],\"preparation\":" + Room.quote(preparation)
-                + ",\"inspection\":" + Room.quote(inspection) + "}";
-        String questions = canAsk ? investigation.questions().stream().map(question ->
-                jsonEntry(question.id(), question.npcId(), question.npc(), "prompt", question.prompt())
-                        + ",\"requiresEvidence\":" + question.requiresEvidence()
-                        + ",\"revision\":" + question.revision() + ",\"blocked\":" + question.blocked()
-                        + ",\"complete\":" + question.complete() + ",\"asked\":" + question.asked()
-                        + ",\"findingId\":" + Room.quote(question.findingId()) + "}")
-                .collect(Collectors.joining(",")) : "";
-        String findings = investigation.findings().stream().map(finding ->
-                jsonEntry(finding.id(), finding.npcId(), finding.npc(), "statement", finding.statement())
-                        + ",\"contradiction\":" + finding.contradiction() + "}")
-                .collect(Collectors.joining(","));
-        String answer = reply == null ? "null"
-                : jsonEntry(reply.id(), reply.npcId(), reply.npc(), "statement", reply.statement()) + "}";
-        respond(exchange, status, "application/json", "{\"canAsk\":" + canAsk
-                + ",\"canArrange\":" + canArrange
-                + ",\"timelineSolved\":" + puzzles.solved(AlpsPuzzles.TIMELINE)
-                + ",\"canResearch\":" + roles.contains(Role.ANALYST) + ",\"physical\":" + physical + ",\"luggageFeedback\":" + Room.quote(luggageFeedback) + ",\"questions\":[" + questions + "],\"findings\":[" + findings + "],\"reply\":" + answer + "}");
+        boolean identityAvailable = detective && investigation.canIdentify();
+        boolean luggageAvailable = archivist && investigation.canOpenLuggage();
+        var physical = Map.of(
+                "canIdentify", identityAvailable,
+                "canOpenLuggage", luggageAvailable,
+                "identitySolved", puzzles.solved(AlpsPuzzles.IDENTITY),
+                "luggageSolved", puzzles.solved(AlpsPuzzles.LUGGAGE),
+                "codeHint", luggageAvailable && puzzles.showCodeHint(),
+                "bagTag", luggageAvailable ? AlpsPuzzles.BAG_TAG : "",
+                "documents", identityAvailable ? AlpsPuzzles.documents() : List.of());
+        var result = new LinkedHashMap<String, Object>();
+        result.put("canAsk", canAsk);
+        result.put("canResearch", roles.contains(Role.ANALYST) && investigation.canSearchSpiez());
+        result.put("stationVerified", roles.contains(Role.ANALYST) && investigation.stationVerified());
+        result.put("coldTemperatureFound", investigation.coldTemperatureFound());
+        result.put("physical", physical);
+        result.put("questions", canAsk ? investigation.questions() : List.of());
+        result.put("findings", investigation.findings());
+        result.put("reply", reply);
+        respond(exchange, status, "application/json", TERMINAL_JSON.toJson(result));
     }
 
-    private static String jsonEntry(String id, String npcId, String npc, String field, String text) {
-        return "{\"id\":" + Room.quote(id) + ",\"npcId\":" + Room.quote(npcId) + ",\"npc\":" + Room.quote(npc)
-                + ",\"" + field + "\":" + Room.quote(text);
+    private static int applyAlpsPuzzle(Map<String, String> form, AlpsInvestigation investigation,
+                                       AlpsPuzzles puzzles, boolean detective, boolean archivist) {
+        return switch (form.get("puzzle")) {
+            case "identity" -> {
+                if (!detective || !investigation.canIdentify()) {
+                    yield 403;
+                }
+                if (!form.keySet().equals(Set.of("puzzle", "record", "archive"))) {
+                    yield 400;
+                }
+                int status = puzzles.compare(form.get("record"), form.get("archive"));
+                if (status == 200) {
+                    investigation.collectIdentity();
+                }
+                yield status;
+            }
+            case "luggage" -> {
+                if (!archivist || !investigation.canOpenLuggage()) {
+                    yield 403;
+                }
+                yield form.keySet().equals(Set.of("puzzle", "code")) ? puzzles.unlock(form.get("code")) : 400;
+            }
+            case "examine" -> {
+                if (!form.keySet().equals(Set.of("puzzle", "record"))) {
+                    yield 400;
+                }
+                String id = form.get("record");
+                boolean permitted = switch (id) {
+                    case AlpsInvestigation.WARRANT, AlpsInvestigation.LUGGAGE_SLIP -> detective;
+                    case AlpsInvestigation.RESPONSIBILITY, AlpsInvestigation.OLD_STATEMENT -> archivist;
+                    default -> false;
+                };
+                yield permitted ? investigation.examine(id) : 403;
+            }
+            default -> 400;
+        };
     }
 
     private void showAlpsLobby(HttpExchange exchange, int status, String panel, String feedback) throws IOException {
@@ -666,7 +671,7 @@ public final class DemoServer implements AutoCloseable {
             case DETECTIVE -> "Έγγραφα και ταυτότητα";
             case INTERROGATOR -> "Ύποπτοι και καταθέσεις";
             case ANALYST -> "Σταθμός, καιρός και αρχεία";
-            case FORENSICS -> "Ευρήματα και χρονολόγιο";
+            case FORENSICS -> "Βαλίτσα και παλιά έγγραφα";
         };
     }
 

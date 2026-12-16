@@ -70,7 +70,6 @@ public final class AlpsLobby {
     public boolean remove(String username) {
         if (choices.remove(username) != null) {
             assignedRoles = Map.of();
-            investigation.resetPartialLuggage();
         }
         return choices.isEmpty();
     }

@@ -135,302 +135,143 @@ class DemoServerTest {
         }
     }
 
-    @Test
-    void soloInterrogationReleasesOnlyValidatedFindingsAndRequiresCollectedEvidence() throws Exception {
-        String route = "/api/alps/interrogation?solo";
-        assertThat(get(player, route).statusCode()).isEqualTo(401);
-        signIn(player, "Ana");
-        assertThat(get(player, route).statusCode()).isEqualTo(403);
-        post(player, "/alps", "mode=solo");
-
-        assertThat(get(player, route).body()).contains("Bruce Blue", "Clara Crimson", "Vincent Violet",
-                "Greta Grey", "Oliver Olive", "Simon Silver", "Πότε είδες τελευταία φορά τον William White;",
-                "\"findings\":[]")
-                .doesNotContain("\"id\":\"simon-access\"", "φάρμακο", "\"statement\":", "\"contradiction\":");
-        assertThat(post(player, route, "question=simon-access&evidence=clara&revision=0").statusCode()).isEqualTo(400);
-        assertThat(post(player, route, "question=unknown&revision=0").statusCode()).isEqualTo(400);
-
-        assertThat(post(player, route, "question=bruce&revision=0").body())
-                .contains("Είδα τον White να περνά προς τις αποσκευές.")
-                .doesNotContain("\"id\":\"simon-access\"");
-        assertThat(post(player, route, "question=simon&revision=0").statusCode()).isEqualTo(200);
-        assertThat(post(player, route, "question=clara&revision=0").body())
-                .contains("Τι απαντάς στη μαρτυρία για την πόρτα των αποσκευών;",
-                        "Ο White πέρασε προς τις αποσκευές. Ο ελεγκτής τού ξεκλείδωσε την πόρτα.")
-                .doesNotContain("φάρμακο");
-        assertThat(post(player, route, "question=simon-access&evidence=unknown&revision=0").statusCode()).isEqualTo(400);
-        assertThat(post(player, route, "question=simon-access&revision=0").statusCode()).isEqualTo(400);
-
-        assertThat(post(player, route, "question=simon-access&evidence=bruce&revision=0").body())
-                .contains("Η κατάθεση αυτή δεν λέει ποιος ξεκλείδωσε την πόρτα.").doesNotContain("φάρμακο");
-        assertThat(post(player, route, "question=simon-access&evidence=clara&revision=0").statusCode()).isEqualTo(409);
-        assertThat(post(player, route, "question=simon-access&action=reconsider&revision=1").statusCode())
-                .isEqualTo(200);
-        assertThat(post(player, route, "question=simon-access&evidence=clara&revision=2").body())
-                .contains("φάρμακο").containsOnlyOnce("\"contradiction\":true").contains("\"id\":\"simon-access\",\"npcId\":\"simon\",\"npc\":\"Simon Silver\"",
-                        "\"id\":\"clara\",\"npcId\":\"clara\",\"npc\":\"Clara Crimson\"");
-    }
-
-    @Test
-    void neutralQuestionNeedsReconsiderationAndCannotBeReplayedAgainstAnotherChoice() throws Exception {
-        String route = "/api/alps/interrogation?solo";
-        signIn(player, "Ana");
-        post(player, "/alps", "mode=solo");
-
-        assertThat(get(player, route).body()).contains("bruce-sightline", "bruce-door", "clara-conversation", "clara-unlock");
-        assertThat(post(player, route, "question=bruce-door&revision=0").body())
-                .contains("Από τη θέση μου έβλεπα τον διάδρομο, αλλά όχι την πόρτα των αποσκευών.", "\"findings\":[]", "\"blocked\":true");
-        assertThat(post(player, route, "question=bruce&revision=0").statusCode()).isEqualTo(409);
-        assertThat(post(player, route, "question=bruce&revision=1").statusCode()).isEqualTo(409);
-        assertThat(post(player, route, "question=bruce&action=reconsider&revision=1").statusCode()).isEqualTo(200);
-        assertThat(post(player, route, "question=bruce&revision=2").body())
-                .containsOnlyOnce("\"contradiction\":false");
-        assertThat(post(player, route, "question=bruce&revision=2").statusCode()).isEqualTo(409);
-
-        var first = player.sendAsync(formRequest(route, "question=clara&revision=0"),
-                HttpResponse.BodyHandlers.ofString());
-        var second = player.sendAsync(formRequest(route, "question=clara&revision=0"),
-                HttpResponse.BodyHandlers.ofString());
-        assertThat(List.of(first.get().statusCode(), second.get().statusCode())).containsExactlyInAnyOrder(200, 409);
-        assertThat(get(player, route).body())
-                .containsPattern("\"id\":\"bruce-door\"[^}]*\"asked\":true")
-                .containsOnlyOnce("\"statement\":\"Ο White πέρασε");
-
-    }
-
-    @Test
-    void equivalentQuestionsAwardTheSameStableFindingAndKeepItsSourcePrivateUntilAnswered() throws Exception {
-        String route = "/api/alps/interrogation?solo";
-        signIn(player, "Ana");
-        post(player, "/alps", "mode=solo");
-
-        assertThat(get(player, route).body()).doesNotContain("\"findingId\":\"clara\"");
-        assertThat(post(player, route, "question=clara-unlock&revision=0").body())
-                .contains("Είδα τον ελεγκτή να ξεκλειδώνει την πόρτα για τον White.",
-                        "\"findingId\":\"clara\"")
-                .containsOnlyOnce("\"contradiction\":false");
-        assertThat(post(player, route, "question=clara&revision=1").statusCode()).isEqualTo(409);
-
-        post(player, route, "question=simon-access-control&revision=0");
-        assertThat(post(player, route, "question=simon-access&evidence=clara&revision=0").body())
-                .containsOnlyOnce("\"contradiction\":true");
-    }
-
-    @Test
-    void cooperativeInterrogationSharesFindingsButOnlyTheInterrogatorCanAsk() throws Exception {
-        String route = "/api/alps/interrogation";
-        signIn(player, "Ana");
-        post(player, "/teams", "name=Watch");
-        try (HttpClient partner = newPlayer(); HttpClient outsider = newPlayer()) {
-            signIn(partner, "Manos");
-            signIn(outsider, "Other");
-            post(partner, "/teams", "code=" + inviteCode(player));
-            post(player, "/alps", "role=INTERROGATOR");
-            post(partner, "/alps", "role=DETECTIVE");
-            assertThat(get(player, route).statusCode()).isEqualTo(403);
-            assertThat(post(player, "/alps", "mode=team").statusCode()).isEqualTo(303);
-
-            assertThat(post(partner, route, "question=clara&revision=0").statusCode()).isEqualTo(403);
-            assertThat(post(player, route, "question=clara&revision=0").statusCode()).isEqualTo(200);
-            assertThat(get(partner, route).body()).contains("\"canAsk\":false", "\"questions\":[]", "Ο White πέρασε προς τις αποσκευές.")
-                    .doesNotContain("\"id\":\"simon-access\"", "φάρμακο");
-            assertThat(get(outsider, route).statusCode()).isEqualTo(403);
-        }
-    }
-
-    @Test
-    void soloPhysicalEvidenceCanBeCollectedLuggageFirst() throws Exception {
-        String route = "/api/alps/interrogation?solo";
-        signIn(player, "Ana");
-        post(player, "/alps", "mode=solo");
-
-        assertThat(get(player, route).body()).contains("Η Επιθεώρηση θέλει ανοιχτή βάση", "Το καπάκι ανοίγει όταν ο δίσκος βγει μέχρι τέρμα")
-                .doesNotContain("Richard Red", "Vera Violet");
-        assertThat(post(player, route, "puzzle=identity&record=B-14&passenger=birth&archive=birth").statusCode())
-                .isEqualTo(422);
-        String fields = "&passenger=birth,mark,seal&archive=birth,mark,seal";
-        assertThat(post(player, route, "puzzle=identity&record=A-09" + fields).statusCode()).isEqualTo(422);
-        assertThat(post(player, route, "puzzle=identity&record=unknown" + fields).statusCode()).isEqualTo(400);
-        assertThat(post(player, route, move("inspect", 0)).body())
-                .contains("Ο επιλογέας δεν γυρίζει με διπλωμένη βάση.");
-        assertThat(post(player, route, move("brace", 0)).statusCode()).isEqualTo(200);
-        assertThat(post(player, route, move("lift", 1)).statusCode()).isEqualTo(422);
-        assertThat(get(player, route).body()).contains("\"luggageState\":\"SUPPORTED\"").doesNotContain("Vera Violet");
-        assertThat(post(player, route, move("fold", 1)).body()).contains("\"luggageState\":\"TRANSIT\"");
-        assertThat(post(player, route, move("brace", 2)).statusCode()).isEqualTo(200);
-        assertThat(post(player, route, move("inspect", 3)).statusCode()).isEqualTo(200);
-        assertThat(post(player, route, move("transport", 4)).body()).contains("\"luggageState\":\"SUPPORTED\"");
-        assertThat(post(player, route, move("inspect", 5)).statusCode()).isEqualTo(200);
-        assertThat(post(player, route, move("slide", 6)).statusCode()).isEqualTo(200);
-        assertThat(post(player, route, move("lift", 7)).body())
-                .contains("Vera Violet", "Δελτίο συμβάντος Κ-17", "Απόδειξη παραλαβής φακέλου")
-                .doesNotContain("Richard Red", "αδελφός της", "απέκρυψε την ευθύνη");
-        assertThat(post(player, route, "puzzle=identity&record=B-14" + fields).statusCode()).isEqualTo(200);
-        assertThat(post(player, route, "puzzle=identity&record=B-14" + fields).statusCode()).isEqualTo(409);
-        assertThat(get(player, route).body()).contains("Richard Red")
-                .doesNotContain("αδελφός της", "απέκρυψε την ευθύνη")
-                .containsOnlyOnce("\"id\":\"passenger-identity\"").containsOnlyOnce("\"id\":\"luggage-record\"")
-                .containsOnlyOnce("\"id\":\"luggage-transfer-slip\"");
-    }
-
-    @Test
-    void cooperativePhysicalEvidenceRequiresDistinctPlayersAcrossSupportedTeamSizes() throws Exception {
-        String route = "/api/alps/interrogation";
-        for (int size = 2; size <= 4; size++) {
-            try (HttpClient host = newPlayer(); HttpClient reader = newPlayer();
-                 HttpClient third = newPlayer(); HttpClient fourth = newPlayer()) {
-                signIn(host, "Host" + size);
-                signIn(reader, "Reader" + size);
-                post(host, "/teams", "name=Watch" + size);
-                String invite = "code=" + inviteCode(host);
-                post(reader, "/teams", invite);
-                post(host, "/alps", "role=INTERROGATOR");
-                post(reader, "/alps", "role=DETECTIVE");
-                if (size >= 3) {
-                    signIn(third, "Third" + size);
-                    post(third, "/teams", invite);
-                    post(third, "/alps", "role=ANALYST");
-                }
-                if (size == 4) {
-                    signIn(fourth, "Fourth" + size);
-                    post(fourth, "/teams", invite);
-                    post(fourth, "/alps", "role=FORENSICS");
-                }
-                assertThat(post(host, "/alps", "mode=team").statusCode()).isEqualTo(303);
-                assertThat(get(host, route).body()).contains("Η Επιθεώρηση θέλει ανοιχτή βάση").doesNotContain("Το καπάκι ανοίγει όταν ο δίσκος βγει μέχρι τέρμα");
-                assertThat(get(reader, route).body()).contains("Το καπάκι ανοίγει όταν ο δίσκος βγει μέχρι τέρμα").doesNotContain("Η Επιθεώρηση θέλει ανοιχτή βάση");
-                assertThat(post(player, route, move("brace", 0)).statusCode()).isEqualTo(401);
-                assertThat(post(reader, route, move("brace", 0)).statusCode()).isEqualTo(403);
-                var action = formRequest(route, move("brace", 0));
-                var first = host.sendAsync(action, HttpResponse.BodyHandlers.ofString());
-                var second = host.sendAsync(action, HttpResponse.BodyHandlers.ofString());
-                assertThat(List.of(first.get().statusCode(), second.get().statusCode())).containsExactlyInAnyOrder(200, 409);
-                assertThat(post(host, route, move("slide", 1)).statusCode()).isEqualTo(403);
-                HttpClient examiner = size >= 3 ? third : host;
-                assertThat(post(examiner, route,
-                        "puzzle=identity&record=B-14&passenger=birth,mark,seal&archive=birth,mark,seal").statusCode())
-                        .isEqualTo(200);
-                if (size == 4) {
-                    assertThat(get(fourth, route).body()).contains("Richard Red", "\"luggageState\":\"SUPPORTED\"");
-                }
-                assertThat(post(reader, route, move("inspect", 1)).statusCode()).isEqualTo(403);
-                assertThat(post(host, route, move("inspect", 1)).statusCode()).isEqualTo(200);
-                assertThat(post(reader, route, move("slide", 2)).statusCode()).isEqualTo(200);
-                assertThat(post(reader, route, move("lift", 3)).statusCode()).isEqualTo(200);
-                assertThat(get(host, route).body()).contains("Richard Red", "Vera Violet")
-                        .containsOnlyOnce("\"id\":\"luggage-record\"");
-                assertThat(get(reader, route).body()).contains("Richard Red", "Vera Violet");
-            }
-        }
-    }
-
-    private static final String TIMELINE_ORDER = "timeline-door,timeline-stop,timeline-encounter,timeline-alarm";
-
-    @Test
-    void soloTimelineValidatesFourUniqueCardsAndAllowsRetry() throws Exception {
-        String route = "/api/alps/interrogation?solo";
-        String action = "puzzle=timeline&order=";
-        assertThat(post(player, route, action + TIMELINE_ORDER).statusCode()).isEqualTo(401);
-        signIn(player, "SoloArchivist");
-        post(player, "/alps", "mode=solo");
-
-        for (String invalid : List.of("timeline-door,timeline-stop,timeline-alarm",
-                TIMELINE_ORDER.replace("timeline-stop", "timeline-door"),
-                TIMELINE_ORDER.replace("timeline-stop", "passenger-identity"))) {
-            assertThat(post(player, route, action + invalid).statusCode()).isEqualTo(400);
-        }
-        assertThat(post(player, route,
-                action + "timeline-door,timeline-stop,timeline-alarm,timeline-encounter").statusCode()).isEqualTo(422);
-        assertThat(get(player, route).body()).doesNotContain("timeline-eyewitness", "19:30");
-        var solved = post(player, route, action + TIMELINE_ORDER);
-        assertThat(solved.statusCode()).isEqualTo(200);
-        assertThat(solved.body()).contains("LS-07/SPZ", "timeline-response")
-                .doesNotContain("Vincent Violet, αδελφός");
-        assertThat(post(player, route, action + TIMELINE_ORDER).statusCode()).isEqualTo(409);
-        assertThat(get(player, route).body()).containsOnlyOnce("\"id\":\"timeline-eyewitness\"");
-    }
-
-    private static String move(String action, int revision) {
-        return "puzzle=luggage&action=" + action + "&revision=" + revision;
-    }
-
-    @Test
-    void alibiNeedsTheVerifiedReceiptAndCanRecoverFromAnIrrelevantFinding() throws Exception {
-        String terminal = "/api/alps/terminal?solo";
-        String questions = "/api/alps/interrogation?solo";
-        String transfer = "action=transfer&hour=19&record=cold-office";
-        signIn(player, "Ana");
-        post(player, "/alps", "mode=solo");
-
-        assertThat(post(player, terminal, "action=archive&docket=K-17").statusCode()).isEqualTo(200);
-        assertThat(get(player, questions).body()).contains("k17-technical-report", "k17-register-amendment", "k17-next-of-kin");
-        assertThat(post(player, terminal, transfer).statusCode()).isEqualTo(409);
-        assertThat(post(player, terminal, "action=weather&station=8507483").statusCode()).isEqualTo(422);
-        assertThat(post(player, terminal, "action=search&query=Spiez").body()).contains("8507483", "8576333");
-        assertThat(post(player, terminal, "action=weather&station=8576333").statusCode()).isEqualTo(422);
-        assertThat(post(player, terminal, "action=weather&station=8507483").body()).contains("-3.1");
-        assertThat(post(player, terminal, transfer.replace("hour=19", "hour=20")).statusCode()).isEqualTo(422);
-        assertThat(post(player, terminal, transfer + "&temperature=-3.1").statusCode()).isEqualTo(400);
-        assertThat(post(player, terminal, transfer).statusCode()).isEqualTo(200);
-        assertThat(post(player, terminal, transfer).statusCode()).isEqualTo(409);
-        assertThat(get(player, questions).body()).containsOnlyOnce("\"id\":\"spiez-transfer-receipt\"")
-                .contains("Στο Spiez στις 19:00", "14/02/2025", "-3,1 °C", "κάτω από -2 °C",
-                        "Open-Meteo, από αποθηκευμένα δεδομένα")
-                .doesNotContain("vincent-spiez", "\"contradiction\":true");
-        post(player, questions, "question=vincent&revision=0");
-        assertThat(post(player, questions, "question=vincent-spiez&revision=0&evidence=spiez-temperature-context").body())
-                .contains("δεν δείχνει ότι σηκώθηκα").doesNotContain("\"contradiction\":true");
-        post(player, questions, "question=vincent-spiez&revision=1&action=reconsider");
-        assertThat(post(player, questions, "question=vincent-spiez&revision=2&evidence=spiez-transfer-receipt").body())
-                .contains("Βγήκα για τα γυαλιά μου.").containsOnlyOnce("\"contradiction\":true");
-    }
-
     @ParameterizedTest
-    @CsvSource({"2", "3", "4"})
-    void onlyAnalystCanAcquireTerminalFindingsAndOtherTeamsCannotReadThem(int teamSize) throws Exception {
-        String terminal = "/api/alps/terminal";
-        String questions = "/api/alps/interrogation";
-        signIn(player, "Analyst");
-        post(player, "/teams", "name=Research");
-        try (HttpClient partner = newPlayer(); HttpClient outsider = newPlayer();
-             HttpClient detective = newPlayer(); HttpClient archivist = newPlayer()) {
-            signIn(partner, "Interrogator");
-            signIn(outsider, "Outsider");
-            String invite = "code=" + inviteCode(player);
-            post(partner, "/teams", invite);
-            post(player, "/alps", "role=ANALYST");
-            post(partner, "/alps", "role=INTERROGATOR");
-            if (teamSize >= 3) {
-                signIn(detective, "Detective");
-                post(detective, "/teams", invite);
-                post(detective, "/alps", "role=DETECTIVE");
+    @CsvSource({"1", "2", "3", "4"})
+    void alpineInvestigationUnlocksEachStageAndSharesFindings(int players) throws Exception {
+        String mode = players == 1 ? "?solo" : "";
+        String route = "/api/alps/interrogation" + mode;
+        String terminal = "/api/alps/terminal" + mode;
+        String comparison = "puzzle=identity&record=B-14&archive=birth%2Csignature%2Chealth";
+        String luggage = "puzzle=luggage&code=1971";
+        assertThat(get(player, route).statusCode()).isEqualTo(401);
+        signIn(player, "Interrogator");
+        try (HttpClient detective = newPlayer(); HttpClient analyst = newPlayer();
+             HttpClient archivist = newPlayer(); HttpClient outsider = newPlayer()) {
+            if (players == 1) {
+                post(player, "/alps", "mode=solo");
+            } else {
+                post(player, "/teams", "name=Watch");
+                String invite = inviteCode(player);
+                post(player, "/alps", "role=INTERROGATOR");
+                joinAlps(detective, "Detective", invite, "DETECTIVE");
+                if (players >= 3) {
+                    joinAlps(analyst, "Analyst", invite, "ANALYST");
+                }
+                if (players == 4) {
+                    joinAlps(archivist, "Archivist", invite, "FORENSICS");
+                }
+                assertThat(post(player, "/alps", "mode=team").statusCode()).isEqualTo(303);
             }
-            if (teamSize == 4) {
-                signIn(archivist, "Archivist");
-                post(archivist, "/teams", invite);
-                post(archivist, "/alps", "role=FORENSICS");
-            }
-            assertThat(post(player, "/alps", "mode=team").statusCode()).isEqualTo(303);
+            HttpClient identityPlayer = players == 1 ? player : detective;
+            HttpClient terminalPlayer = players < 3 ? player : analyst;
+            HttpClient luggagePlayer = switch (players) {
+                case 2 -> detective;
+                case 4 -> archivist;
+                default -> player;
+            };
 
-            assertThat(post(partner, terminal, "action=search&query=Spiez").statusCode()).isEqualTo(403);
-            assertThat(post(outsider, terminal, "action=archive&docket=K-17").statusCode()).isEqualTo(403);
-            assertThat(post(player, terminal, "action=archive&docket=K-17").statusCode()).isEqualTo(200);
-            assertThat(post(player, terminal, "action=search&query=Spiez").statusCode()).isEqualTo(200);
-            assertThat(post(player, terminal, "action=weather&station=8507483").statusCode()).isEqualTo(200);
-            assertThat(post(player, terminal, "action=transfer&hour=19&record=cold-office").statusCode()).isEqualTo(200);
-            var team = teamSize == 2 ? List.of(player, partner)
-                    : teamSize == 3 ? List.of(player, partner, detective) : List.of(player, partner, detective, archivist);
-            HttpClient timelineOwner = teamSize == 4 ? archivist : teamSize == 3 ? player : partner;
-            HttpClient otherRole = timelineOwner == player ? partner : player;
-            String timeline = "puzzle=timeline&order=" + TIMELINE_ORDER;
-            assertThat(post(outsider, questions, timeline).statusCode()).isEqualTo(403);
-            assertThat(post(otherRole, questions, timeline).statusCode()).isEqualTo(403);
-            assertThat(post(timelineOwner, questions, timeline).statusCode()).isEqualTo(200);
-            for (HttpClient member : team) {
-                assertThat(get(member, questions).body()).contains("k17-technical-report", "spiez-transfer-receipt")
-                        .containsOnlyOnce("\"id\":\"timeline-reconstruction\"");
+            signIn(outsider, "Outsider");
+            assertThat(get(outsider, route).statusCode()).isEqualTo(403);
+            assertThat(get(player, route).body()).contains("Bruce Blue", "Clara Crimson", "Greta Grey",
+                    "Oliver Olive", "Vincent Violet", "Simon Silver", "\"findings\":[]")
+                    .doesNotContain("Richard Red", "Vera Violet", "1971", "simon-access", "vincent-spiez");
+            assertThat(post(identityPlayer, route, comparison).statusCode()).isEqualTo(403);
+            assertThat(post(luggagePlayer, route, luggage).statusCode()).isEqualTo(403);
+            assertThat(post(terminalPlayer, terminal, "action=search&query=Spiez").statusCode()).isEqualTo(403);
+            if (players > 1) {
+                assertThat(post(detective, route, "question=bruce").statusCode()).isEqualTo(403);
             }
-            assertThat(get(outsider, questions).statusCode()).isEqualTo(403);
+            var roster = com.google.gson.JsonParser.parseString(get(player, route).body())
+                    .getAsJsonObject().getAsJsonArray("questions");
+            var questionCounts = new java.util.HashMap<String, Long>();
+            for (var question : roster) {
+                String npc = question.getAsJsonObject().get("npcId").getAsString();
+                questionCounts.merge(npc, 1L, Long::sum);
+            }
+            assertThat(questionCounts.values()).hasSize(6).containsOnly(3L);
+            assertThat(post(player, route, "question=bruce-arrival").body())
+                    .contains("Δεν πρόσεξα ποιος ανέβηκε τότε.", "\"findings\":[]");
+            assertThat(post(player, route, "question=bruce-company").body()).contains("\"findings\":[]");
+            assertThat(post(player, route, "question=unknown").statusCode()).isEqualTo(400);
+            assertThat(post(player, route, "question=simon-access&evidence=clara").statusCode()).isEqualTo(400);
+            collectStatements(player, route);
+            assertThat(post(player, route, "question=clara").statusCode()).isEqualTo(409);
+            assertThat(post(player, route, "question=simon-access&evidence=unknown").statusCode()).isEqualTo(400);
+            assertThat(post(player, route, "question=simon-access&evidence=bruce").body())
+                    .contains("Αυτό δεν δείχνει ότι άνοιξα την πόρτα.").doesNotContain("πάρει το φάρμακό");
+            assertThat(post(player, route, "question=simon-access&evidence=clara").body())
+                    .contains("Του άνοιξα για να πάρει το φάρμακό του. Δεν κατέγραψα την επίσκεψη.");
+
+            assertThat(get(identityPlayer, route).body()).contains("William White", "Richard Red", "Άσθμα");
+            if (players > 1) {
+                assertThat(post(player, route, comparison).statusCode()).isEqualTo(403);
+                assertThat(get(player, route).body()).doesNotContain("Richard Red");
+            }
+            assertThat(post(identityPlayer, route, "puzzle=examine&record=luggage-transfer-slip").statusCode())
+                    .isEqualTo(403);
+            assertThat(post(identityPlayer, route, comparison.replace("B-14", "C-27")).statusCode()).isEqualTo(422);
+            assertThat(post(identityPlayer, route, comparison.replace("signature", "birth")).statusCode()).isEqualTo(422);
+            assertThat(post(identityPlayer, route, comparison).body())
+                    .contains("passenger-identity").doesNotContain("search-warrant", "luggage-transfer-slip");
+            assertThat(post(luggagePlayer, route, luggage).statusCode()).isEqualTo(403);
+            assertThat(post(identityPlayer, route, "puzzle=examine&record=search-warrant").statusCode()).isEqualTo(200);
+            assertThat(post(identityPlayer, route, "puzzle=examine&record=luggage-transfer-slip").body())
+                    .contains("Απόκομμα αποσκευής");
+            if (players == 4) {
+                assertThat(post(detective, route, luggage).statusCode()).isEqualTo(403);
+                assertThat(post(archivist, terminal, "action=search&query=Spiez").statusCode()).isEqualTo(403);
+            }
+            for (int attempt = 1; attempt <= 3; attempt++) {
+                var wrong = post(luggagePlayer, route, "puzzle=luggage&code=4827");
+                assertThat(wrong.statusCode()).isEqualTo(422);
+                assertThat(wrong.body()).contains("\"codeHint\":" + (attempt >= 3)).doesNotContain("Vera Violet");
+            }
+            assertThat(post(luggagePlayer, route, luggage).body()).contains("\"luggageSolved\":true")
+                    .doesNotContain("Vera Violet");
+            assertThat(post(luggagePlayer, route, "puzzle=examine&record=k17-technical-report").body())
+                    .contains("Ευθύνη Richard").doesNotContain("Η Vera ήταν η αδελφή μου");
+            assertThat(post(terminalPlayer, terminal, "action=search&query=Spiez").statusCode()).isEqualTo(403);
+            assertThat(post(luggagePlayer, route, "puzzle=examine&record=k17-next-of-kin").body())
+                    .contains("Η Vera ήταν η αδελφή μου. Γνωρίζω από την έρευνα");
+
+            assertThat(post(terminalPlayer, terminal, "action=weather").statusCode()).isEqualTo(422);
+            assertThat(post(terminalPlayer, terminal, "action=search&query=Spiez").body())
+                    .contains("\"verified\":true", "\"station\":\"Spiez\"");
+            String transfer = "action=transfer&hour=19&record=cold-office";
+            assertThat(post(terminalPlayer, terminal, transfer).statusCode()).isEqualTo(422);
+            assertThat(post(terminalPlayer, terminal, "action=weather").body()).contains("-1.9,-3.1,-3.5");
+            assertThat(post(terminalPlayer, terminal, "action=temperature&hour=20").statusCode()).isEqualTo(422);
+            assertThat(get(luggagePlayer, route).body()).contains("\"coldTemperatureFound\":false");
+            assertThat(post(terminalPlayer, terminal, "action=temperature&hour=19").statusCode()).isEqualTo(200);
+            assertThat(get(luggagePlayer, route).body()).contains("\"coldTemperatureFound\":true")
+                    .doesNotContain("spiez-transfer-receipt", "vincent-spiez");
+            assertThat(post(terminalPlayer, terminal, transfer.replace("19", "20")).statusCode()).isEqualTo(422);
+            assertThat(post(terminalPlayer, terminal, transfer.replace("cold-office", "standard-train")).statusCode())
+                    .isEqualTo(422);
+            assertThat(post(terminalPlayer, terminal, transfer).statusCode()).isEqualTo(200);
+            assertThat(post(terminalPlayer, terminal, transfer).statusCode()).isEqualTo(409);
+            assertThat(post(player, route, "question=vincent-spiez&evidence=clara").body())
+                    .doesNotContain("Βγήκα για να πάρω");
+            assertThat(post(player, route, "question=vincent-spiez&evidence=spiez-transfer-receipt").body())
+                    .contains("Βγήκα για να πάρω τα γυαλιά μου. Μετά γύρισα στη θέση μου.");
+            var state = get(luggagePlayer, route).body();
+            assertThat(state.substring(state.indexOf("\"findings\"")))
+                    .containsSubsequence("simon-access", "passenger-identity",
+                            "search-warrant", "luggage-transfer-slip", "k17-technical-report", "k17-next-of-kin",
+                            "spiez-transfer-receipt", "vincent-spiez")
+                    .doesNotContain("timeline", "σπρώχνει", "συνοδός");
+        }
+    }
+
+    private void joinAlps(HttpClient member, String username, String invite, String role) throws Exception {
+        signIn(member, username);
+        assertThat(post(member, "/teams", "code=" + invite).statusCode()).isEqualTo(303);
+        assertThat(post(member, "/alps", "role=" + role).statusCode()).isEqualTo(303);
+    }
+
+    private void collectStatements(HttpClient interrogator, String route) throws Exception {
+        for (String suspect : List.of("bruce", "clara", "greta", "oliver", "vincent", "simon")) {
+            assertThat(post(interrogator, route, "question=" + suspect).statusCode()).isEqualTo(200);
         }
     }
 
@@ -454,28 +295,29 @@ class DemoServerTest {
         server = new DemoServer(0, temporaryDirectory.resolve("delayed.db"), delayed);
         server.start();
         signIn(player, "Analyst");
-        post(player, "/teams", "name=Slow");
-        try (HttpClient partner = newPlayer()) {
-            signIn(partner, "Interrogator");
-            post(partner, "/teams", "code=" + inviteCode(player));
-            post(player, "/alps", "role=ANALYST");
-            post(partner, "/alps", "role=INTERROGATOR");
-            post(player, "/alps", "mode=team");
-            var pending = player.sendAsync(formRequest("/api/alps/terminal", "action=search&query=Spiez"),
-                    HttpResponse.BodyHandlers.ofString());
-            try {
-                assertThat(requested.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
-                assertThat(post(partner, "/api/alps/interrogation", "question=vincent&revision=0").statusCode())
-                        .isEqualTo(200);
-                assertThat(post(player, "/logout", "confirm=yes").statusCode()).isEqualTo(303);
-            } finally {
-                release.countDown();
-            }
-            assertThat(pending.get().statusCode()).isEqualTo(409);
-            signIn(player, "Analyst");
-            assertThat(post(player, "/api/alps/terminal", "action=weather&station=8507483").statusCode())
-                    .isEqualTo(422);
+        post(player, "/alps", "mode=solo");
+        String route = "/api/alps/interrogation?solo";
+        String terminal = "/api/alps/terminal?solo";
+        collectStatements(player, route);
+        post(player, route, "question=simon-access&evidence=clara");
+        post(player, route, "puzzle=identity&record=B-14&archive=birth%2Csignature%2Chealth");
+        post(player, route, "puzzle=examine&record=luggage-transfer-slip");
+        post(player, route, "puzzle=luggage&code=1971");
+        post(player, route, "puzzle=examine&record=k17-technical-report");
+        post(player, route, "puzzle=examine&record=k17-next-of-kin");
+
+        var pending = player.sendAsync(formRequest(terminal, "action=search&query=Spiez"),
+                HttpResponse.BodyHandlers.ofString());
+        try {
+            assertThat(requested.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            assertThat(get(player, route).statusCode()).isEqualTo(200);
+            assertThat(post(player, "/logout", "confirm=yes").statusCode()).isEqualTo(303);
+        } finally {
+            release.countDown();
         }
+        assertThat(pending.get().statusCode()).isEqualTo(409);
+        signIn(player, "Analyst");
+        assertThat(post(player, terminal, "action=weather").statusCode()).isEqualTo(422);
     }
 
     @Test
