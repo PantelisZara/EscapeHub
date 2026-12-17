@@ -118,7 +118,9 @@ public final class AlpsInvestigation {
 
     public record Report(String suspect, boolean needsReview, Long durationSeconds) { }
 
-    public record BoardCheckpoint(Set<String> findings, EvidenceBoard board, Long startedAtMillis, Report report) { }
+    public record Checkpoint(Set<String> findings, EvidenceBoard board, Long startedAtMillis, Report report,
+                             AlpsPuzzles.LuggageCheckpoint luggage, boolean stationVerified,
+                             Double arrivalTemperature, boolean coldTemperatureFound) { }
 
     public void start(long now) {
         if (startedAtMillis == null) {
@@ -181,33 +183,31 @@ public final class AlpsInvestigation {
         return board.edit(form, available);
     }
 
-    public BoardCheckpoint checkpoint() {
-        return checkpoint(board);
-    }
-
-    public BoardCheckpoint checkpoint(EvidenceBoard updatedBoard) {
-        return new BoardCheckpoint(Set.copyOf(collected), updatedBoard, startedAtMillis, report);
+    public Checkpoint checkpoint() {
+        var luggage = puzzles == null ? null : puzzles.luggageCheckpoint();
+        return new Checkpoint(Set.copyOf(collected), board, startedAtMillis, report, luggage,
+                stationVerified, arrivalTemperature, coldTemperatureFound);
     }
 
     public void acceptBoard(EvidenceBoard updatedBoard) {
         board = updatedBoard;
     }
 
-    public void restoreFindings(BoardCheckpoint checkpoint) {
+    public void restore(Checkpoint checkpoint, MissionDefinition mission) {
         collected.clear();
         collected.addAll(checkpoint.findings());
         report = checkpoint.report() == null ? new Report("", false, null) : checkpoint.report();
-    }
-
-    public void restoreBoardCheckpoint(BoardCheckpoint checkpoint, MissionDefinition mission) {
-        restoreFindings(checkpoint);
         board = checkpoint.board();
         startedAtMillis = checkpoint.startedAtMillis();
-        if (boardAvailable()) {
-            puzzles(mission).restoreBoardCheckpoint();
-            stationVerified = true;
-            coldTemperatureFound = true;
-        }
+        // Older checkpoints only stored progress at the start or after the board opened.
+        boolean legacyCompletedTerminal = checkpoint.luggage() == null && boardAvailable();
+        var luggage = checkpoint.luggage() == null
+                ? new AlpsPuzzles.LuggageCheckpoint(legacyCompletedTerminal, 0) : checkpoint.luggage();
+        puzzles = new AlpsPuzzles(mission);
+        puzzles.restore(collected.contains(AlpsPuzzles.IDENTITY), collected.contains(TRANSFER), luggage);
+        stationVerified = checkpoint.stationVerified() || legacyCompletedTerminal;
+        arrivalTemperature = checkpoint.arrivalTemperature();
+        coldTemperatureFound = checkpoint.coldTemperatureFound() || legacyCompletedTerminal;
     }
 
     public AlpsPuzzles puzzles(MissionDefinition mission) {

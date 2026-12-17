@@ -370,6 +370,7 @@ h2 { font-size:36px; }
   background:linear-gradient(to top, #101f29f5, #101f2900);
 }
 #train-motion { margin-inline-start:auto; pointer-events:auto; }
+.train-details .build-info { margin-inline-start:auto; pointer-events:auto; }
 .train-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:0.4rem 1rem; }
 .alps-symbols { position:absolute; pointer-events:none; }
 .alps-emblem {

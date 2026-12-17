@@ -344,8 +344,8 @@ public final class DemoServer implements AutoCloseable {
         var investigation = new AlpsInvestigation();
         var saved = shifts.findAlps(owner, solo);
         if (saved.isPresent()) {
-            var checkpoint = TERMINAL_JSON.fromJson(saved.orElseThrow(), AlpsInvestigation.BoardCheckpoint.class);
-            investigation.restoreBoardCheckpoint(checkpoint, alps);
+            var checkpoint = TERMINAL_JSON.fromJson(saved.orElseThrow(), AlpsInvestigation.Checkpoint.class);
+            investigation.restore(checkpoint, alps);
         }
         return investigation;
     }
@@ -353,14 +353,30 @@ public final class DemoServer implements AutoCloseable {
     private void startAlps(String owner, boolean solo, AlpsInvestigation investigation) throws IOException {
         var before = investigation.checkpoint();
         investigation.start(System.currentTimeMillis());
+        persistAlps(owner, solo, investigation, before);
+    }
+
+    private void persistAlps(String owner, boolean solo, AlpsInvestigation investigation,
+                             AlpsInvestigation.Checkpoint before) throws IOException {
         var checkpoint = investigation.checkpoint();
         if (!checkpoint.equals(before)) {
             try {
                 shifts.saveAlps(owner, solo, TERMINAL_JSON.toJson(checkpoint));
             } catch (IOException storageFailure) {
-                investigation.restoreBoardCheckpoint(before, alps);
+                investigation.restore(before, alps);
                 throw storageFailure;
             }
+        }
+    }
+
+    private boolean saveAlpsProgress(HttpExchange exchange, String owner, boolean solo, AlpsInvestigation investigation,
+                                    AlpsInvestigation.Checkpoint before) throws IOException {
+        try {
+            persistAlps(owner, solo, investigation, before);
+            return true;
+        } catch (IOException storageFailure) {
+            respond(exchange, 503, "text/plain", "Alps progress unavailable");
+            return false;
         }
     }
 
@@ -448,7 +464,8 @@ public final class DemoServer implements AutoCloseable {
         redirect(exchange, "/alps");
     }
 
-    private record TerminalRun(String player, AlpsInvestigation investigation, Object runIdentity) { }
+    private record TerminalRun(String player, String owner, boolean solo,
+                               AlpsInvestigation investigation, Object runIdentity) { }
 
     private TerminalRun analystRun(HttpExchange exchange) throws IOException {
         String username = signedInUsername(exchange);
@@ -457,12 +474,12 @@ public final class DemoServer implements AutoCloseable {
         }
         if ("solo".equals(exchange.getRequestURI().getRawQuery())) {
             AlpsInvestigation investigation = alpsSolo.get(username);
-            return investigation == null ? null : new TerminalRun(username, investigation, investigation);
+            return investigation == null ? null : new TerminalRun(username, username, true, investigation, investigation);
         }
         var team = teams.forMember(username);
         AlpsLobby lobby = team.map(member -> alpsTeams.get(member.code())).orElse(null);
         return lobby != null && lobby.rolesFor(username).contains(Role.ANALYST)
-                ? new TerminalRun(username, lobby.investigation(), lobby.runIdentity()) : null;
+                ? new TerminalRun(username, team.orElseThrow().code(), false, lobby.investigation(), lobby.runIdentity()) : null;
     }
 
     private void alpsTerminal(HttpExchange exchange, String method) throws IOException {
@@ -486,14 +503,16 @@ public final class DemoServer implements AutoCloseable {
                 respond(exchange, 403, "application/json", "{}");
                 return;
             }
-            if ("temperature".equals(action) && form.keySet().equals(Set.of("action", "hour"))) {
-                int status = run.investigation().selectTemperature(form.get("hour"));
-                respond(exchange, status, "application/json", "{}");
-                return;
-            }
-            if ("transfer".equals(action) && form.keySet().equals(Set.of("action", "hour", "record"))) {
-                int status = run.investigation().acquireTransfer(form.get("hour"), form.get("record"), alps);
-                respond(exchange, status, "application/json", "{}");
+            var investigation = run.investigation();
+            boolean temperature = "temperature".equals(action) && form.keySet().equals(Set.of("action", "hour"));
+            boolean transfer = "transfer".equals(action) && form.keySet().equals(Set.of("action", "hour", "record"));
+            if (temperature || transfer) {
+                var before = investigation.checkpoint();
+                int status = temperature ? investigation.selectTemperature(form.get("hour"))
+                        : investigation.acquireTransfer(form.get("hour"), form.get("record"), alps);
+                if (saveAlpsProgress(exchange, run.owner(), run.solo(), investigation, before)) {
+                    respond(exchange, status, "application/json", "{}");
+                }
                 return;
             }
             if ("weather".equals(action) && (!form.equals(Map.of("action", "weather")) || !run.investigation().stationVerified())) {
@@ -538,11 +557,16 @@ public final class DemoServer implements AutoCloseable {
                 respond(exchange, 409, "application/json", "{}");
                 return;
             }
+            var investigation = current.investigation();
+            var before = investigation.checkpoint();
             if (verifiedStation) {
-                current.investigation().verifyStation();
+                investigation.verifyStation();
             }
             if (arrivalTemperature != null) {
-                current.investigation().verifyWeather(arrivalTemperature);
+                investigation.verifyWeather(arrivalTemperature);
+            }
+            if (!saveAlpsProgress(exchange, current.owner(), current.solo(), investigation, before)) {
+                return;
             }
         }
         respond(exchange, 200, "application/json", TERMINAL_JSON.toJson(result));
@@ -595,7 +619,6 @@ public final class DemoServer implements AutoCloseable {
                 return;
             }
             var before = investigation.checkpoint();
-            var board = before.board();
             if (form.containsKey("report")) {
                 status = investigation.updateReport(form, System.currentTimeMillis());
             } else if (investigation.completed()) {
@@ -603,7 +626,7 @@ public final class DemoServer implements AutoCloseable {
             } else if (form.containsKey("board")) {
                 var edit = investigation.editBoard(form);
                 status = edit.status();
-                board = edit.board();
+                investigation.acceptBoard(edit.board());
             } else if (form.containsKey("puzzle")) {
                 status = applyAlpsPuzzle(form, investigation, puzzles, detective, archivist);
             } else if (!canAsk) {
@@ -615,18 +638,8 @@ public final class DemoServer implements AutoCloseable {
             } else {
                 status = 400;
             }
-            if (status == 200 && investigation.boardAvailable()) {
-                var checkpoint = investigation.checkpoint(board);
-                if (!checkpoint.equals(before)) {
-                    try {
-                        shifts.saveAlps(owner, solo, TERMINAL_JSON.toJson(checkpoint));
-                        investigation.acceptBoard(board);
-                    } catch (IOException storageFailure) {
-                        investigation.restoreFindings(before);
-                        respond(exchange, 503, "text/plain", "Alps progress unavailable");
-                        return;
-                    }
-                }
+            if (!saveAlpsProgress(exchange, owner, solo, investigation, before)) {
+                return;
             }
         }
         boolean identityAvailable = detective && investigation.canIdentify();

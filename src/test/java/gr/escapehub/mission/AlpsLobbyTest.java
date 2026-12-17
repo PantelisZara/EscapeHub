@@ -19,12 +19,15 @@ class AlpsLobbyTest {
         lobby.select("Ana", Role.DETECTIVE, ALPS);
         lobby.select("Manos", Role.ANALYST, ALPS);
         assertThat(lobby.start("Ana", ALPS)).isTrue();
+        var originalRun = lobby.runIdentity();
 
         lobby.remove("Manos");
 
         assertThat(lobby.started()).isFalse();
         assertThat(lobby.rolesFor("Manos")).isEmpty();
         assertThat(lobby.select("Dana", Role.ANALYST, ALPS)).isTrue();
+        assertThat(lobby.start("Ana", ALPS)).isTrue();
+        assertThat(lobby.runIdentity()).isNotNull().isNotSameAs(originalRun);
     }
 
     @ParameterizedTest
