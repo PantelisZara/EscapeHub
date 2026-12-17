@@ -175,6 +175,7 @@ class DemoServerTest {
             assertThat(get(player, route).body()).contains("Bruce Blue", "Clara Crimson", "Greta Grey",
                     "Oliver Olive", "Vincent Violet", "Simon Silver", "\"findings\":[]")
                     .doesNotContain("Richard Red", "Vera Violet", "1971", "simon-access", "vincent-spiez");
+            assertThat(post(player, route, "board=pin&id=vincent&x=0&y=0").statusCode()).isEqualTo(403);
             assertThat(post(identityPlayer, route, comparison).statusCode()).isEqualTo(403);
             assertThat(post(luggagePlayer, route, luggage).statusCode()).isEqualTo(403);
             assertThat(post(terminalPlayer, terminal, "action=search&query=Spiez").statusCode()).isEqualTo(403);
@@ -235,7 +236,10 @@ class DemoServerTest {
                     .contains("Η Vera ήταν η αδελφή μου. Γνωρίζω από την έρευνα");
 
             assertThat(post(terminalPlayer, terminal, "action=weather").statusCode()).isEqualTo(422);
-            assertThat(post(terminalPlayer, terminal, "action=search&query=Spiez").body())
+            assertThat(post(terminalPlayer, terminal, "action=search&query=spiz").body())
+                    .contains("\"verified\":false");
+            assertThat(post(terminalPlayer, terminal, "action=weather").statusCode()).isEqualTo(422);
+            assertThat(post(terminalPlayer, terminal, "action=search&query=sPiEZ").body())
                     .contains("\"verified\":true", "\"station\":\"Spiez\"");
             String transfer = "action=transfer&hour=19&record=cold-office";
             assertThat(post(terminalPlayer, terminal, transfer).statusCode()).isEqualTo(422);
@@ -260,7 +264,88 @@ class DemoServerTest {
                             "search-warrant", "luggage-transfer-slip", "k17-technical-report", "k17-next-of-kin",
                             "spiez-transfer-receipt", "vincent-spiez")
                     .doesNotContain("timeline", "σπρώχνει", "συνοδός");
+            assertThat(state).contains("\"cards\":{}", "\"connections\":[]", "\"accusationUnlocked\":false");
+            assertThat(post(outsider, route, "board=pin&id=vincent&x=0&y=0").statusCode()).isEqualTo(403);
+            exerciseEvidenceBoard(route, identityPlayer);
+            if (players == 1 || players == 2) {
+                restartAndCheckBoard(players, route, detective);
+            }
         }
+    }
+
+    private void exerciseEvidenceBoard(String route, HttpClient partner) throws Exception {
+        assertThat(post(player, route, "board=pin&id=unknown&x=0&y=0").statusCode()).isEqualTo(422);
+        assertThat(post(player, route, "board=pin&id=vincent&x=1001&y=0").statusCode()).isEqualTo(400);
+        var initial = get(player, route).body();
+        assertThat(initial).contains("person-bruce", "person-clara", "person-greta", "person-oliver",
+                "person-vincent", "person-simon", "\"notes\":[]").doesNotContain("main-suspect");
+        for (String id : List.of("passenger-identity", "search-warrant", "k17-technical-report",
+                "k17-next-of-kin", "vincent", "spiez-transfer-receipt", "vincent-spiez", "person-vincent", "person-clara")) {
+            assertThat(post(player, route, "board=pin&id=" + id + "&x=120&y=310").statusCode()).isEqualTo(200);
+        }
+        assertThat(post(partner, route, "board=pin&id=vincent&x=0&y=0").statusCode()).isEqualTo(409);
+        assertThat(post(partner, route, "board=link&id=vincent&other=person-clara").statusCode()).isEqualTo(422);
+        assertThat(post(partner, route, "board=link&id=vincent&other=vincent").statusCode()).isEqualTo(422);
+        assertThat(post(partner, route, "board=link&id=k17-technical-report&other=richard-red").statusCode())
+                .isEqualTo(422);
+        var first = player.sendAsync(formRequest(route, "board=link&id=passenger-identity&other=search-warrant"),
+                HttpResponse.BodyHandlers.ofString());
+        var reverse = partner.sendAsync(formRequest(route, "board=link&id=search-warrant&other=passenger-identity"),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(List.of(first.get().statusCode(), reverse.get().statusCode())).containsExactlyInAnyOrder(200, 409);
+        assertThat(post(partner, route, "board=link&id=richard-red&other=k17-technical-report").body())
+                .contains("vera-responsibility");
+        assertThat(post(partner, route, "board=link&id=k17-technical-report&other=k17-next-of-kin").body())
+                .doesNotContain("\"id\":\"motive\"");
+        assertThat(post(partner, route, "board=link&id=k17-next-of-kin&other=person-vincent").body())
+                .contains("\"id\":\"motive\"");
+        assertThat(post(partner, route, "board=link&id=vincent&other=spiez-transfer-receipt").body())
+                .contains("\"accusationUnlocked\":false").doesNotContain("\"id\":\"false-alibi\"");
+        assertThat(post(partner, route, "board=link&id=spiez-transfer-receipt&other=vincent-spiez").body())
+                .contains("\"id\":\"false-alibi\"", "\"accusationUnlocked\":false");
+        assertThat(post(player, route, "board=link&id=vincent&other=vincent-spiez").statusCode()).isEqualTo(409);
+        assertThat(post(partner, route, "board=link&id=false-alibi&other=person-vincent").body())
+                .contains("\"accusationUnlocked\":true", "main-suspect");
+        assertThat(post(player, route, "board=link&id=person-vincent&other=motive").statusCode()).isEqualTo(200);
+        assertThat(post(partner, route, "board=link&id=motive&other=person-vincent").statusCode()).isEqualTo(409);
+        assertThat(post(partner, route, "board=unlink&id=motive&other=person-vincent").body())
+                .contains("\"accusationUnlocked\":true", "main-suspect");
+        assertThat(post(partner, route, "board=unlink&id=vincent-spiez&other=spiez-transfer-receipt").body())
+                .contains("\"accusationUnlocked\":false").doesNotContain("main-suspect", "\"id\":\"false-alibi\"");
+        assertThat(post(player, route, "board=link&id=vincent-spiez&other=spiez-transfer-receipt").body())
+                .contains("\"id\":\"false-alibi\"", "\"accusationUnlocked\":false");
+        assertThat(post(player, route, "board=link&id=person-vincent&other=false-alibi").statusCode()).isEqualTo(200);
+        assertThat(post(partner, route, "board=remove&id=search-warrant").body())
+                .doesNotContain("richard-red", "vera-responsibility", "main-suspect");
+        assertThat(post(partner, route, "board=pin&id=search-warrant&x=140&y=310").statusCode()).isEqualTo(200);
+        assertThat(post(partner, route, "board=link&id=passenger-identity&other=search-warrant").statusCode())
+                .isEqualTo(200);
+        assertThat(post(partner, route, "board=link&id=richard-red&other=k17-technical-report").statusCode())
+                .isEqualTo(200);
+        assertThat(post(partner, route, "board=move&id=vincent&x=278&y=467").statusCode()).isEqualTo(200);
+        assertRestoredBoard(get(player, route).body());
+    }
+
+    private void restartAndCheckBoard(int players, String route, HttpClient detective) throws Exception {
+        server.close();
+        server = new DemoServer(0, temporaryDirectory.resolve("escapehub.db"));
+        server.start();
+        signIn(player, "Interrogator");
+        if (players == 1) {
+            assertThat(post(player, "/alps", "mode=solo").statusCode()).isEqualTo(303);
+        } else {
+            signIn(detective, "Detective");
+            post(player, "/alps", "role=INTERROGATOR");
+            post(detective, "/alps", "role=DETECTIVE");
+            assertThat(post(player, "/alps", "mode=team").statusCode()).isEqualTo(303);
+            assertRestoredBoard(get(detective, route).body());
+        }
+        assertRestoredBoard(get(player, route).body());
+    }
+
+    private static void assertRestoredBoard(String body) {
+        assertThat(body).contains("\"vincent\":{\"x\":278,\"y\":467}", "\"accusationUnlocked\":true",
+                "vera-responsibility", "Κίνητρο", "Ψεύτικο άλλοθι", "Κύριος ύποπτος: Vincent Violet");
     }
 
     private void joinAlps(HttpClient member, String username, String invite, String role) throws Exception {

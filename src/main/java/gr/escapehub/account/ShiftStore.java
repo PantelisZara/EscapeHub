@@ -95,6 +95,37 @@ public final class ShiftStore {
         }
     }
 
+    public Optional<String> findAlps(String owner, boolean solo) throws IOException {
+        try (var connection = accounts.open();
+             var select = connection.prepareStatement("SELECT snapshot FROM alps_shifts WHERE scope = ?")) {
+            select.setString(1, alpsScope(owner, solo));
+            try (var rows = select.executeQuery()) {
+                return rows.next() ? Optional.of(rows.getString(1)) : Optional.empty();
+            }
+        } catch (SQLException failure) {
+            throw new IOException("Alps progress could not be read", failure);
+        }
+    }
+
+    public void saveAlps(String owner, boolean solo, String snapshot) throws IOException {
+        try (var connection = accounts.open();
+             var upsert = connection.prepareStatement("""
+                     INSERT INTO alps_shifts(scope, team_code, snapshot) VALUES (?, ?, ?)
+                     ON CONFLICT(scope) DO UPDATE SET snapshot = excluded.snapshot
+                     """)) {
+            upsert.setString(1, alpsScope(owner, solo));
+            upsert.setString(2, solo ? null : owner);
+            upsert.setString(3, snapshot);
+            upsert.executeUpdate();
+        } catch (SQLException failure) {
+            throw new IOException("Alps progress could not be saved", failure);
+        }
+    }
+
+    private static String alpsScope(String owner, boolean solo) {
+        return (solo ? "solo:" : "team:") + owner;
+    }
+
     public record SavedShift(
             String teamCode,
             String seat0Username,

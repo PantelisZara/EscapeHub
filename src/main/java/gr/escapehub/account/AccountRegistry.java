@@ -29,7 +29,7 @@ public final class AccountRegistry {
     private static final String UNKNOWN_ACCOUNT_HASH = PasswordHasher.hash("unused account password");
     private static final String INSERT_ACCOUNT =
             "INSERT INTO accounts (username, password_hash, created_at) VALUES (?, ?, ?)";
-    private static final int SCHEMA_VERSION = 4;
+    private static final int SCHEMA_VERSION = 5;
     private static final int BUSY_TIMEOUT_MS = 5_000;
 
     private final String databaseUrl;
@@ -185,6 +185,15 @@ public final class AccountRegistry {
                                 lantern_confirmed0 INTEGER NOT NULL,
                                 lantern_confirmed1 INTEGER NOT NULL,
                                 elapsed_seconds INTEGER NOT NULL
+                            )
+                            """);
+                }
+                if (version < 5) {
+                    statement.executeUpdate("""
+                            CREATE TABLE IF NOT EXISTS alps_shifts (
+                                scope TEXT PRIMARY KEY NOT NULL,
+                                team_code TEXT REFERENCES teams(code) ON DELETE CASCADE,
+                                snapshot TEXT NOT NULL
                             )
                             """);
                 }

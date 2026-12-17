@@ -53,6 +53,7 @@
       <div class="train-toolbar">
         <a class="brand catalog-back" href="/">← Αποστολές</a>
         <button id="open-case-brief" type="button" class="secondary-button">Υπόθεση</button>
+        <button id="open-evidence-board" type="button" class="secondary-button" hidden>Evidence Board</button>
         <button id="open-journal" class="train-journal-button" type="button" aria-controls="train-journal"
                 title="Ημερολόγιο έρευνας" aria-label="Ημερολόγιο έρευνας" aria-expanded="false">
           <svg class="alps-emblem" aria-hidden="true"><use href="#alps-journal"/></svg>
@@ -209,12 +210,31 @@
       </div>
     </section>
   </dialog>
+  <section id="evidence-board" aria-labelledby="evidence-board-title" hidden>
+    <header class="train-panel-header">
+      <h2 id="evidence-board-title" tabindex="-1">Evidence Board</h2>
+      <button id="close-evidence-board" type="button" class="secondary-button" aria-label="Κλείσιμο πίνακα">×</button>
+    </header>
+    <p id="evidence-board-help">Σύρε ένα τεκμήριο από το ημερολόγιο ή πάτησε +. Επίλεξε δύο κάρτες για σύνδεση.
+      Επίλεξε ξανά το ίδιο ζεύγος για να λύσεις τη σύνδεση. Μετακίνησε κάρτες με σύρσιμο ή με τα βελάκια.</p>
+    <div id="evidence-surface" aria-label="Καρφιτσωμένα τεκμήρια">
+      <svg id="evidence-threads" aria-hidden="true"></svg>
+      <div id="evidence-cards"></div>
+      <div id="evidence-notes" aria-label="Συμπεράσματα"></div>
+    </div>
+    <p id="evidence-status" role="status"></p>
+    <p id="evidence-ready" hidden>Η τελική κατηγορία ξεκλειδώθηκε.</p>
+  </section>
   <aside id="train-journal" aria-labelledby="train-journal-title" hidden>
     <header class="train-panel-header">
       <h2 id="train-journal-title">Ημερολόγιο έρευνας</h2>
       <button id="close-journal" class="secondary-button" type="button" aria-label="Κλείσιμο ημερολογίου">×</button>
     </header>
     <p class="journal-count" id="journal-count" aria-live="polite"></p>
+    <details id="journal-people" open>
+      <summary>Πρόσωπα</summary>
+      <ul id="journal-people-list"></ul>
+    </details>
     <p id="journal-empty">Δεν έχεις βρει στοιχεία ακόμα.</p>
     <ul id="interrogation-findings"></ul>
     <p id="journal-sync-status" role="status"></p>

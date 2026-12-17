@@ -12,8 +12,16 @@ public final class AlpsLobby {
 
     // The server holds its team lock when reading or updating a lobby.
     private final Map<String, Role> choices = new LinkedHashMap<>();
-    private final AlpsInvestigation investigation = new AlpsInvestigation();
+    private final AlpsInvestigation investigation;
     private Map<String, List<Role>> assignedRoles = Map.of();
+
+    public AlpsLobby() {
+        this(new AlpsInvestigation());
+    }
+
+    public AlpsLobby(AlpsInvestigation investigation) {
+        this.investigation = investigation;
+    }
 
     public AlpsInvestigation investigation() {
         return investigation;
