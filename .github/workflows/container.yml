@@ -76,10 +76,17 @@ jobs:
           curl --fail --silent --show-error --max-time 5 --cookie "$RUNNER_TEMP/escapehub.cookies" \
             "$origin/play" --output "$RUNNER_TEMP/escapehub.html"
           grep -Fq 'Το τελευταίο σήμα' "$RUNNER_TEMP/escapehub.html"
-          grep -Fq "Commit <code>$BUILD_REVISION</code>" "$RUNNER_TEMP/escapehub.html"
-          if [[ "$BUILD_TAG" != latest ]]; then
-            grep -Fq "Έκδοση ${BUILD_TAG#v} ·" "$RUNNER_TEMP/escapehub.html"
-          fi
+          curl --fail --silent --show-error --max-time 5 --header "Origin: $origin" \
+            --cookie "$RUNNER_TEMP/escapehub.cookies" --data 'mode=solo' "$origin/alps" --output /dev/null
+          curl --fail --silent --show-error --max-time 5 --cookie "$RUNNER_TEMP/escapehub.cookies" \
+            "$origin/alps?solo" --output "$RUNNER_TEMP/escapehub-alps.html"
+          grep -Fq 'train-carriages' "$RUNNER_TEMP/escapehub-alps.html"
+          for page in escapehub.html escapehub-alps.html; do
+            grep -Fq "Commit <code>$BUILD_REVISION</code>" "$RUNNER_TEMP/$page"
+            if [[ "$BUILD_TAG" != latest ]]; then
+              grep -Fq "Έκδοση ${BUILD_TAG#v} ·" "$RUNNER_TEMP/$page"
+            fi
+          done
           curl --fail --silent --show-error --max-time 5 --header "Origin: $origin" \
             --cookie "$RUNNER_TEMP/escapehub.cookies" --data 'name=Container+Watch' "$origin/teams" --output /dev/null
           curl --fail --silent --show-error --max-time 5 --header "Origin: $origin" \
