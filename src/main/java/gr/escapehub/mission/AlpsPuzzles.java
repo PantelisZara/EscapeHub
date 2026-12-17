@@ -75,10 +75,23 @@ public final class AlpsPuzzles {
         return progress.solvedPaths().contains(path);
     }
 
-    void restoreBoardCheckpoint() {
-        progress.recordSolved(IDENTITY);
-        progress.recordSolved(LUGGAGE);
-        recordTransfer();
+    public record LuggageCheckpoint(boolean solved, int wrongCodes) { }
+
+    LuggageCheckpoint luggageCheckpoint() {
+        return new LuggageCheckpoint(solved(LUGGAGE), wrongCodes);
+    }
+
+    void restore(boolean identity, boolean transfer, LuggageCheckpoint luggage) {
+        if (identity) {
+            progress.recordSolved(IDENTITY);
+        }
+        if (luggage.solved()) {
+            progress.recordSolved(LUGGAGE);
+        }
+        wrongCodes = luggage.wrongCodes();
+        if (transfer) {
+            recordTransfer();
+        }
     }
 
     void recordTransfer() {
