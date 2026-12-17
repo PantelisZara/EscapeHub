@@ -454,6 +454,7 @@ async function loadInterrogation(body, quiet = false) {
   const questionId = body?.get('question');
   const puzzle = body?.get('puzzle');
   const boardAction = body?.get('board');
+  const reportAction = body?.get('report');
   const physicalStatus = document.querySelector(luggagePanel.hidden ? '#identity-feedback' : '#luggage-feedback');
   const requestedNpc = activeNpc;
   if (!quiet) {
@@ -465,7 +466,7 @@ async function loadInterrogation(body, quiet = false) {
       signal: AbortSignal.timeout(7000),
       ...(body && { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body })
     });
-    if (response.status === 400 && !puzzle && !boardAction) {
+    if (response.status === 400 && !puzzle && !boardAction && !reportAction) {
       status.textContent = 'Η ερώτηση ή το τεκμήριο δεν είναι διαθέσιμα.';
       return;
     }
@@ -490,6 +491,8 @@ async function loadInterrogation(body, quiet = false) {
     renderExaminedDocuments();
     updateTerminalControls();
     updateBoard(previous.board, boardAction, response.status);
+    updateReport(reportAction, response.status);
+    if (completionDialog.open) return;
     journalStatus.textContent = '';
     if (puzzle) {
       physicalStatus.textContent = ({
@@ -520,7 +523,7 @@ async function loadInterrogation(body, quiet = false) {
       renderNpcs();
     }
     if (!quiet) status.textContent = '';
-    if (response.status === 409 && !puzzle && !boardAction) {
+    if (response.status === 409 && !puzzle && !boardAction && !reportAction) {
       evidenceForm.hidden = true;
       status.textContent = 'Ο γύρος έχει ήδη αλλάξει.';
     }
@@ -538,6 +541,7 @@ async function loadInterrogation(body, quiet = false) {
   } catch (error) {
     if (puzzle || !identityPanel.hidden || !luggagePanel.hidden) physicalStatus.textContent = 'Η επικοινωνία διακόπηκε.';
     if (boardAction) boardStatus.textContent = 'Ο πίνακας δεν αποθηκεύτηκε. Δοκίμασε ξανά.';
+    if (reportAction) reportFeedback.textContent = 'Το πόρισμα δεν αποθηκεύτηκε. Δοκίμασε ξανά.';
     console.warn('Alps interrogation request failed:', error);
     journalStatus.textContent = 'Η ενημέρωση διακόπηκε. Δοκίμασε ανανέωση.';
     if (!quiet) {
@@ -811,11 +815,11 @@ document.querySelector('#luggage-lock').addEventListener('submit', event => {
 });
 
 setInterval(() => {
-  if (!document.hidden) loadInterrogation(undefined, true);
+  if (!document.hidden && !completionDialog.open) loadInterrogation(undefined, true);
 }, 1100);
 document.addEventListener('visibilitychange', () => {
   updateTrainPlayback();
-  if (!document.hidden) loadInterrogation(undefined, true);
+  if (!document.hidden && !completionDialog.open) loadInterrogation(undefined, true);
 });
 
 const terminalStatus = document.querySelector('#terminal-feedback');
@@ -1266,5 +1270,84 @@ document.querySelector('#open-case-brief').addEventListener('click', () => {
     carriageNotices.showPopover();
   }
 });
-caseBrief.showModal();
-void loadInterrogation(undefined, true);
+const reportButton = document.querySelector('#evidence-ready');
+const reportDialog = document.querySelector('#alps-report');
+const reportForm = document.querySelector('#alps-report-form');
+const reportSuspects = document.querySelector('#alps-report-suspects');
+const reportFeedback = document.querySelector('#alps-report-feedback');
+const reportSubmit = reportForm.querySelector('button[type="submit"]');
+const completionDialog = document.querySelector('#alps-completion');
+
+function formatAlpsDuration(seconds) {
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  const remainder = String(seconds % 60).padStart(2, '0');
+  return hours ? hours + ':' + String(minutes).padStart(2, '0') + ':' + remainder : minutes + ':' + remainder;
+}
+
+function updateReport(action, statusCode) {
+  const { report, people } = investigation;
+  if (report?.durationSeconds != null && !completionDialog.open) {
+    for (const dialog of [reportDialog, trainPanel, caseBrief]) {
+      if (dialog.open) dialog.close();
+    }
+    closeJournal();
+    if (carriageNotices.matches(':popover-open')) carriageNotices.hidePopover();
+    document.querySelector('#alps-responsible').textContent = people.find(person => person.id === report.suspect).name;
+    document.querySelector('#alps-duration').textContent = formatAlpsDuration(report.durationSeconds);
+    completionDialog.showModal();
+    return;
+  }
+  if (!reportDialog.open) return;
+  if (!report) {
+    reportDialog.close();
+    boardStatus.textContent = 'Ολοκλήρωσε ξανά τις συνδέσεις για να ανοίξεις το πόρισμα.';
+    document.querySelector('#evidence-board-title').focus();
+    return;
+  }
+  for (const option of reportSuspects.querySelectorAll('input')) {
+    option.checked = option.value === report.suspect;
+  }
+  reportSubmit.disabled = !report.suspect;
+  if (action || statusCode === undefined || reportFeedback.dataset.review !== String(report.needsReview)) {
+    reportFeedback.dataset.review = String(report.needsReview);
+    reportFeedback.textContent = action && statusCode === 409
+      ? 'Η ομάδα άλλαξε την επιλογή. Έλεγξέ την και δοκίμασε ξανά.'
+      : (report.needsReview ? 'Επανεξέτασε τα στοιχεία και διάλεξε ξανά.' : '');
+  }
+}
+
+reportButton.addEventListener('click', () => {
+  if (!investigation.report) return;
+  reportDialog.querySelectorAll('dd').forEach((entry, index) => {
+    entry.textContent = investigation.reportSummary[index];
+  });
+  reportSuspects.replaceChildren(...investigation.people.map(person => {
+    const label = document.createElement('label');
+    label.dataset.npc = person.npcId;
+    const radio = document.createElement('input');
+    radio.type = 'radio';
+    radio.name = 'suspect';
+    radio.value = person.id;
+    label.append(radio, emblem(person.npcId), person.name);
+    return label;
+  }));
+  reportDialog.showModal();
+  updateReport();
+});
+
+reportSuspects.addEventListener('change', event => {
+  const suspect = event.target.value;
+  updateReport();
+  void loadInterrogation(new URLSearchParams({ report: 'select', suspect }), true);
+});
+reportForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const suspect = investigation.report?.suspect;
+  if (suspect) void loadInterrogation(new URLSearchParams({ report: 'submit', suspect }), true);
+});
+completionDialog.addEventListener('cancel', event => event.preventDefault());
+
+void loadInterrogation(undefined, true).then(() => {
+  if (!completionDialog.open && !caseBrief.open) caseBrief.showModal();
+});

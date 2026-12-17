@@ -223,7 +223,9 @@
       <div id="evidence-notes" aria-label="Συμπεράσματα"></div>
     </div>
     <p id="evidence-status" role="status"></p>
-    <p id="evidence-ready" hidden>Η τελική κατηγορία ξεκλειδώθηκε.</p>
+    <button id="evidence-ready" class="return-button" type="button" aria-haspopup="dialog" hidden>
+      Ολοκλήρωση έρευνας
+    </button>
   </section>
   <aside id="train-journal" aria-labelledby="train-journal-title" hidden>
     <header class="train-panel-header">
@@ -240,5 +242,31 @@
     <p id="journal-sync-status" role="status"></p>
     <button id="refresh-interrogation" class="secondary-button" type="button">Ανανέωση ευρημάτων</button>
   </aside>
+  <dialog id="alps-report" aria-labelledby="alps-report-title">
+    <header class="train-panel-header">
+      <h2 id="alps-report-title">Πόρισμα έρευνας</h2>
+      <form method="dialog"><button class="secondary-button" aria-label="Κλείσιμο πορίσματος">×</button></form>
+    </header>
+    <dl class="alps-report-summary">
+      <div><dt>Πραγματική ταυτότητα</dt><dd></dd></div>
+      <div><dt>Κίνητρο</dt><dd></dd></div>
+      <div><dt>Ψεύτικο άλλοθι</dt><dd></dd></div>
+    </dl>
+    <form id="alps-report-form">
+      <fieldset>
+        <legend>Ποιον κατηγορείς;</legend>
+        <div id="alps-report-suspects"></div>
+      </fieldset>
+      <p id="alps-report-feedback" role="status"></p>
+      <button class="return-button" type="submit" disabled>Οριστική υποβολή πορίσματος</button>
+    </form>
+  </dialog>
+  <dialog id="alps-completion" aria-labelledby="alps-completion-title">
+    <h2 id="alps-completion-title">Η ΥΠΟΘΕΣΗ ΕΚΛΕΙΣΕ</h2>
+    <p>{{alps-title}}</p>
+    <p>Υπεύθυνος: <strong id="alps-responsible"></strong></p>
+    <p>Χρόνος ολοκλήρωσης: <strong id="alps-duration"></strong></p>
+    <a class="return-button" href="/">Επιστροφή στις αποστολές</a>
+  </dialog>
 </body>
 </html>

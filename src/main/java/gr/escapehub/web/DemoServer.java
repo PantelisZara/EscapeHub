@@ -350,6 +350,20 @@ public final class DemoServer implements AutoCloseable {
         return investigation;
     }
 
+    private void startAlps(String owner, boolean solo, AlpsInvestigation investigation) throws IOException {
+        var before = investigation.checkpoint();
+        investigation.start(System.currentTimeMillis());
+        var checkpoint = investigation.checkpoint();
+        if (!checkpoint.equals(before)) {
+            try {
+                shifts.saveAlps(owner, solo, TERMINAL_JSON.toJson(checkpoint));
+            } catch (IOException storageFailure) {
+                investigation.restoreBoardCheckpoint(before, alps);
+                throw storageFailure;
+            }
+        }
+    }
+
     private synchronized void handleAlpsLobby(HttpExchange exchange, String username, Map<String, String> form)
             throws IOException {
         boolean viewing = "GET".equals(exchange.getRequestMethod());
@@ -360,7 +374,9 @@ public final class DemoServer implements AutoCloseable {
         if (form.equals(Map.of("mode", "solo")) && alps.acceptsPlayerCount(1)) {
             if (!alpsSolo.containsKey(username)) {
                 try {
-                    alpsSolo.put(username, loadAlpsCheckpoint(username, true));
+                    var investigation = loadAlpsCheckpoint(username, true);
+                    startAlps(username, true, investigation);
+                    alpsSolo.put(username, investigation);
                 } catch (IOException storageFailure) {
                     respond(exchange, 503, "text/plain", "Alps progress unavailable");
                     return;
@@ -409,6 +425,14 @@ public final class DemoServer implements AutoCloseable {
             try {
                 lobby = new AlpsLobby(loadAlpsCheckpoint(team.code(), false));
                 alpsTeams.put(team.code(), lobby);
+            } catch (IOException storageFailure) {
+                respond(exchange, 503, "text/plain", "Alps progress unavailable");
+                return;
+            }
+        }
+        if (start && lobby != null && lobby.canStart(username, alps)) {
+            try {
+                startAlps(team.code(), false, lobby.investigation());
             } catch (IOException storageFailure) {
                 respond(exchange, 503, "text/plain", "Alps progress unavailable");
                 return;
@@ -572,7 +596,11 @@ public final class DemoServer implements AutoCloseable {
             }
             var before = investigation.checkpoint();
             var board = before.board();
-            if (form.containsKey("board")) {
+            if (form.containsKey("report")) {
+                status = investigation.updateReport(form, System.currentTimeMillis());
+            } else if (investigation.completed()) {
+                status = 409;
+            } else if (form.containsKey("board")) {
                 var edit = investigation.editBoard(form);
                 status = edit.status();
                 board = edit.board();
@@ -588,7 +616,7 @@ public final class DemoServer implements AutoCloseable {
                 status = 400;
             }
             if (status == 200 && investigation.boardAvailable()) {
-                var checkpoint = new AlpsInvestigation.BoardCheckpoint(investigation.checkpoint().findings(), board);
+                var checkpoint = investigation.checkpoint(board);
                 if (!checkpoint.equals(before)) {
                     try {
                         shifts.saveAlps(owner, solo, TERMINAL_JSON.toJson(checkpoint));
@@ -624,6 +652,13 @@ public final class DemoServer implements AutoCloseable {
             var board = investigation.checkpoint().board();
             result.put("board", Map.of("cards", board.cards(), "connections", board.connections(),
                     "notes", board.notes(), "accusationUnlocked", board.readyForAccusation()));
+            if (board.readyForAccusation()) {
+                result.put("report", investigation.report());
+                result.put("reportSummary", List.of(
+                        "Ο William White ήταν ο Richard Red.",
+                        "Εκδίκηση για τον θάνατο της Vera Violet.",
+                        "Η απόδειξη παραλαβής γυαλιών στο Spiez διέψευσε το αρχικό άλλοθι."));
+            }
         }
         result.put("reply", reply);
         respond(exchange, status, "application/json", TERMINAL_JSON.toJson(result));
