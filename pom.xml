@@ -50,6 +50,7 @@
         <directory>src/main/resources</directory>
         <excludes>
           <exclude>web/index.html</exclude>
+          <exclude>web/alps-train.html</exclude>
         </excludes>
       </resource>
       <resource>
@@ -57,6 +58,7 @@
         <filtering>true</filtering>
         <includes>
           <include>web/index.html</include>
+          <include>web/alps-train.html</include>
         </includes>
       </resource>
     </resources>
@@ -124,4 +126,42 @@
       </plugin>
     </plugins>
   </build>
+  <profiles>
+    <profile>
+      <id>pit</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.pitest</groupId>
+            <artifactId>pitest-maven</artifactId>
+            <version>1.25.6</version>
+            <dependencies>
+              <dependency>
+                <groupId>org.pitest</groupId>
+                <artifactId>pitest-junit5-plugin</artifactId>
+                <version>1.2.3</version>
+              </dependency>
+            </dependencies>
+            <configuration>
+              <targetClasses>
+                <param>gr.escapehub.mission.*</param>
+              </targetClasses>
+              <targetTests>
+                <param>gr.escapehub.mission.*</param>
+                <param>gr.escapehub.web.DemoServerTest</param>
+              </targetTests>
+              <threads>3</threads>
+              <jvmArgs>
+                <param>-Djava.io.tmpdir=${project.basedir}/.cache/tmp</param>
+              </jvmArgs>
+              <outputFormats>
+                <param>HTML</param>
+                <param>XML</param>
+              </outputFormats>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>

@@ -137,6 +137,26 @@ class DemoServerTest {
         }
     }
 
+    @Test
+    void failedAlpsSaveLeavesTheFindingAvailableToRetry() throws Exception {
+        signIn(player, "Interrogator");
+        assertThat(post(player, "/alps", "mode=solo").statusCode()).isEqualTo(303);
+        String route = "/api/alps/interrogation?solo";
+        Path database = temporaryDirectory.resolve("escapehub.db");
+        Path displaced = Files.move(database, temporaryDirectory.resolve("displaced.db"));
+        Files.createDirectory(database);
+        try {
+            assertThat(post(player, route, "question=bruce").statusCode()).isEqualTo(503);
+            assertThat(get(player, route).body()).contains("\"findings\":[]");
+        } finally {
+            Files.delete(database);
+            Files.move(displaced, database);
+        }
+        assertThat(post(player, route, "question=bruce").statusCode()).isEqualTo(200);
+        restartAlps(List.of(player));
+        assertThat(post(player, route, "question=bruce").statusCode()).isEqualTo(409);
+    }
+
     @ParameterizedTest
     @CsvSource({"1", "2", "3", "4"})
     void alpineInvestigationUnlocksEachStageAndSharesFindings(int players) throws Exception {
@@ -197,7 +217,10 @@ class DemoServerTest {
             assertThat(post(player, route, "question=bruce-company").body()).contains("\"findings\":[]");
             assertThat(post(player, route, "question=unknown").statusCode()).isEqualTo(400);
             assertThat(post(player, route, "question=simon-access&evidence=clara").statusCode()).isEqualTo(400);
-            collectStatements(player, route);
+            collectStatements(player, route, players % 2 == 0);
+            var team = List.of(player, detective, analyst, archivist).subList(0, players);
+            restartAlps(team);
+            assertThat(get(player, route).body()).contains("simon-access");
             assertThat(post(player, route, "question=clara").statusCode()).isEqualTo(409);
             assertThat(post(player, route, "question=simon-access&evidence=unknown").statusCode()).isEqualTo(400);
             assertThat(post(player, route, "question=simon-access&evidence=bruce").body())
@@ -215,7 +238,8 @@ class DemoServerTest {
             assertThat(post(identityPlayer, route, comparison.replace("B-14", "C-27")).statusCode()).isEqualTo(422);
             assertThat(post(identityPlayer, route, comparison.replace("signature", "birth")).statusCode()).isEqualTo(422);
             assertThat(post(identityPlayer, route, comparison).body())
-                    .contains("passenger-identity").doesNotContain("search-warrant", "luggage-transfer-slip");
+                    .contains("passenger-identity", "\"identitySolved\":true")
+                    .doesNotContain("search-warrant", "luggage-transfer-slip");
             assertThat(post(luggagePlayer, route, luggage).statusCode()).isEqualTo(403);
             assertThat(post(identityPlayer, route, "puzzle=examine&record=search-warrant").statusCode()).isEqualTo(200);
             assertThat(post(identityPlayer, route, "puzzle=examine&record=luggage-transfer-slip").body())
@@ -225,6 +249,11 @@ class DemoServerTest {
                 assertThat(post(archivist, terminal, "action=search&query=Spiez").statusCode()).isEqualTo(403);
             }
             for (int attempt = 1; attempt <= 3; attempt++) {
+                if (attempt == 3 && players <= 2) {
+                    restartAlps(team);
+                    assertThat(get(luggagePlayer, route).body()).contains(
+                            "\"identitySolved\":true", "\"canOpenLuggage\":true", "\"codeHint\":false");
+                }
                 var wrong = post(luggagePlayer, route, "puzzle=luggage&code=4827");
                 assertThat(wrong.statusCode()).isEqualTo(422);
                 assertThat(wrong.body()).contains("\"codeHint\":" + (attempt >= 3)).doesNotContain("Vera Violet");
@@ -242,15 +271,21 @@ class DemoServerTest {
                     .contains("\"verified\":false");
             assertThat(post(terminalPlayer, terminal, "action=weather").statusCode()).isEqualTo(422);
             assertThat(post(terminalPlayer, terminal, "action=search&query=sPiEZ").body())
-                    .contains("\"verified\":true", "\"station\":\"Spiez\"");
+                    .contains("\"source\":\"archive\"", "\"verified\":true", "\"station\":\"Spiez\"");
             String transfer = "action=transfer&hour=19&record=cold-office";
             assertThat(post(terminalPlayer, terminal, transfer).statusCode()).isEqualTo(422);
-            assertThat(post(terminalPlayer, terminal, "action=weather").body()).contains("-1.9,-3.1,-3.5");
+            assertThat(post(terminalPlayer, terminal, "action=weather").body())
+                    .contains("\"source\":\"archive\"", "-1.9,-3.1,-3.5");
             assertThat(post(terminalPlayer, terminal, "action=temperature&hour=20").statusCode()).isEqualTo(422);
             assertThat(get(luggagePlayer, route).body()).contains("\"coldTemperatureFound\":false");
             assertThat(post(terminalPlayer, terminal, "action=temperature&hour=19").statusCode()).isEqualTo(200);
             assertThat(get(luggagePlayer, route).body()).contains("\"coldTemperatureFound\":true")
                     .doesNotContain("spiez-transfer-receipt", "vincent-spiez");
+            if (players > 2) {
+                restartAlps(team);
+                assertThat(get(terminalPlayer, route).body()).contains(
+                        "\"stationVerified\":true", "\"coldTemperatureFound\":true", "\"luggageSolved\":true");
+            }
             assertThat(post(terminalPlayer, terminal, transfer.replace("19", "20")).statusCode()).isEqualTo(422);
             assertThat(post(terminalPlayer, terminal, transfer.replace("cold-office", "standard-train")).statusCode())
                     .isEqualTo(422);
@@ -267,11 +302,11 @@ class DemoServerTest {
                             "spiez-transfer-receipt", "vincent-spiez")
                     .doesNotContain("timeline", "σπρώχνει", "συνοδός");
             assertThat(state).contains("\"cards\":{}", "\"connections\":[]", "\"accusationUnlocked\":false");
+            signIn(outsider, "Outsider");
             assertThat(post(outsider, route, "board=pin&id=vincent&x=0&y=0").statusCode()).isEqualTo(403);
             assertThat(post(player, route, "report=submit&suspect=person-vincent").statusCode()).isEqualTo(403);
             assertThat(report(state)).isNull();
             exerciseEvidenceBoard(route, identityPlayer);
-            var team = List.of(player, detective, analyst, archivist).subList(0, players);
             var completed = exerciseAlpsReport(route, team, outsider);
             restartAndCheckBoard(route, team, completed);
         }
@@ -283,8 +318,16 @@ class DemoServerTest {
         var initial = get(player, route).body();
         assertThat(initial).contains("person-bruce", "person-clara", "person-greta", "person-oliver",
                 "person-vincent", "person-simon", "\"notes\":[]").doesNotContain("main-suspect");
+        var firstPin = player.sendAsync(formRequest(route, "board=pin&id=person-vincent&x=120&y=310"),
+                HttpResponse.BodyHandlers.ofString());
+        var secondPin = partner.sendAsync(formRequest(route, "board=pin&id=person-clara&x=120&y=310"),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(List.of(firstPin.get().statusCode(), secondPin.get().statusCode())).containsExactly(200, 200);
+        var shared = JsonParser.parseString(get(partner, route).body()).getAsJsonObject()
+                .getAsJsonObject("board").getAsJsonObject("cards");
+        assertThat(shared.keySet()).containsExactlyInAnyOrder("person-vincent", "person-clara");
         for (String id : List.of("passenger-identity", "search-warrant", "k17-technical-report",
-                "k17-next-of-kin", "vincent", "spiez-transfer-receipt", "vincent-spiez", "person-vincent", "person-clara")) {
+                "k17-next-of-kin", "vincent", "spiez-transfer-receipt", "vincent-spiez")) {
             assertThat(post(player, route, "board=pin&id=" + id + "&x=120&y=310").statusCode()).isEqualTo(200);
         }
         assertThat(post(partner, route, "board=pin&id=vincent&x=0&y=0").statusCode()).isEqualTo(409);
@@ -372,7 +415,7 @@ class DemoServerTest {
         return completed;
     }
 
-    private void restartAndCheckBoard(String route, List<HttpClient> team, JsonObject completed) throws Exception {
+    private void restartAlps(List<HttpClient> team) throws Exception {
         server.close();
         server = new DemoServer(0, temporaryDirectory.resolve("escapehub.db"));
         server.start();
@@ -386,6 +429,10 @@ class DemoServerTest {
         }
         String mode = team.size() == 1 ? "solo" : "team";
         assertThat(post(player, "/alps", "mode=" + mode).statusCode()).isEqualTo(303);
+    }
+
+    private void restartAndCheckBoard(String route, List<HttpClient> team, JsonObject completed) throws Exception {
+        restartAlps(team);
         for (var member : team) {
             String state = get(member, route).body();
             assertRestoredBoard(state);
@@ -408,8 +455,9 @@ class DemoServerTest {
         assertThat(post(member, "/alps", "role=" + role).statusCode()).isEqualTo(303);
     }
 
-    private void collectStatements(HttpClient interrogator, String route) throws Exception {
-        for (String suspect : List.of("bruce", "clara", "greta", "oliver", "vincent", "simon")) {
+    private void collectStatements(HttpClient interrogator, String route, boolean reverse) throws Exception {
+        var suspects = List.of("bruce", "clara", "greta", "oliver", "vincent", "simon");
+        for (String suspect : reverse ? suspects.reversed() : suspects) {
             assertThat(post(interrogator, route, "question=" + suspect).statusCode()).isEqualTo(200);
         }
     }
@@ -437,7 +485,7 @@ class DemoServerTest {
         post(player, "/alps", "mode=solo");
         String route = "/api/alps/interrogation?solo";
         String terminal = "/api/alps/terminal?solo";
-        collectStatements(player, route);
+        collectStatements(player, route, false);
         post(player, route, "question=simon-access&evidence=clara");
         post(player, route, "puzzle=identity&record=B-14&archive=birth%2Csignature%2Chealth");
         post(player, route, "puzzle=examine&record=luggage-transfer-slip");
