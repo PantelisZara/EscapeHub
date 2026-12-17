@@ -1,5 +1,7 @@
 package gr.escapehub.web;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import java.io.IOException;
 import java.net.CookieManager;
 import java.net.CookiePolicy;
@@ -266,10 +268,12 @@ class DemoServerTest {
                     .doesNotContain("timeline", "σπρώχνει", "συνοδός");
             assertThat(state).contains("\"cards\":{}", "\"connections\":[]", "\"accusationUnlocked\":false");
             assertThat(post(outsider, route, "board=pin&id=vincent&x=0&y=0").statusCode()).isEqualTo(403);
+            assertThat(post(player, route, "report=submit&suspect=person-vincent").statusCode()).isEqualTo(403);
+            assertThat(report(state)).isNull();
             exerciseEvidenceBoard(route, identityPlayer);
-            if (players == 1 || players == 2) {
-                restartAndCheckBoard(players, route, detective);
-            }
+            var team = List.of(player, detective, analyst, archivist).subList(0, players);
+            var completed = exerciseAlpsReport(route, team, outsider);
+            restartAndCheckBoard(route, team, completed);
         }
     }
 
@@ -326,21 +330,71 @@ class DemoServerTest {
         assertRestoredBoard(get(player, route).body());
     }
 
-    private void restartAndCheckBoard(int players, String route, HttpClient detective) throws Exception {
+    private JsonObject exerciseAlpsReport(String route, List<HttpClient> team, HttpClient outsider) throws Exception {
+        var partner = team.getLast();
+        assertThat(get(partner, route).body()).contains("Ο William White ήταν ο Richard Red.");
+        assertThat(post(outsider, route, "report=select&suspect=person-vincent").statusCode()).isEqualTo(403);
+        assertThat(post(partner, route, "report=select&suspect=unknown").statusCode()).isEqualTo(422);
+        String wrong = "person-bruce";
+        assertThat(post(partner, route, "report=select&suspect=" + wrong).statusCode()).isEqualTo(200);
+        for (int attempt = 0; attempt < 4; attempt++) {
+            var result = post(player, route, "report=submit&suspect=" + wrong);
+            assertThat(result.statusCode()).isEqualTo(200);
+            assertThat(report(result.body()).get("needsReview").getAsBoolean()).isTrue();
+            assertThat(report(result.body()).has("durationSeconds")).isFalse();
+        }
+        for (var member : team) {
+            var shared = report(get(member, route).body());
+            assertThat(shared.get("suspect").getAsString()).isEqualTo(wrong);
+            assertThat(shared.get("needsReview").getAsBoolean()).isTrue();
+        }
+
+        assertThat(post(partner, route, "report=select&suspect=person-vincent").statusCode()).isEqualTo(200);
+        assertThat(post(player, route, "report=submit&suspect=" + wrong).statusCode()).isEqualTo(409);
+        assertThat(post(player, route, "board=unlink&id=false-alibi&other=person-vincent").statusCode())
+                .isEqualTo(200);
+        String submit = "report=submit&suspect=person-vincent";
+        assertThat(post(player, route, submit).statusCode()).isEqualTo(403);
+        assertThat(post(partner, route, "board=link&id=false-alibi&other=person-vincent").statusCode())
+                .isEqualTo(200);
+        var first = player.sendAsync(formRequest(route, submit), HttpResponse.BodyHandlers.ofString());
+        var second = partner.sendAsync(formRequest(route, submit), HttpResponse.BodyHandlers.ofString());
+
+        assertThat(first.get().statusCode()).isEqualTo(200);
+        assertThat(second.get().statusCode()).isEqualTo(200);
+        var completed = report(first.get().body());
+        assertThat(completed.get("suspect").getAsString()).isEqualTo("person-vincent");
+        assertThat(completed.get("durationSeconds").getAsLong()).isPositive();
+        assertThat(report(second.get().body())).isEqualTo(completed);
+        for (var member : team) {
+            assertThat(report(get(member, route).body())).isEqualTo(completed);
+        }
+        return completed;
+    }
+
+    private void restartAndCheckBoard(String route, List<HttpClient> team, JsonObject completed) throws Exception {
         server.close();
         server = new DemoServer(0, temporaryDirectory.resolve("escapehub.db"));
         server.start();
-        signIn(player, "Interrogator");
-        if (players == 1) {
-            assertThat(post(player, "/alps", "mode=solo").statusCode()).isEqualTo(303);
-        } else {
-            signIn(detective, "Detective");
-            post(player, "/alps", "role=INTERROGATOR");
-            post(detective, "/alps", "role=DETECTIVE");
-            assertThat(post(player, "/alps", "mode=team").statusCode()).isEqualTo(303);
-            assertRestoredBoard(get(detective, route).body());
+        List<String> names = List.of("Interrogator", "Detective", "Analyst", "Archivist");
+        List<String> roles = List.of("INTERROGATOR", "DETECTIVE", "ANALYST", "FORENSICS");
+        for (int i = 0; i < team.size(); i++) {
+            signIn(team.get(i), names.get(i));
+            if (team.size() > 1) {
+                assertThat(post(team.get(i), "/alps", "role=" + roles.get(i)).statusCode()).isEqualTo(303);
+            }
         }
-        assertRestoredBoard(get(player, route).body());
+        String mode = team.size() == 1 ? "solo" : "team";
+        assertThat(post(player, "/alps", "mode=" + mode).statusCode()).isEqualTo(303);
+        for (var member : team) {
+            String state = get(member, route).body();
+            assertRestoredBoard(state);
+            assertThat(report(state)).isEqualTo(completed);
+        }
+    }
+
+    private static JsonObject report(String state) {
+        return JsonParser.parseString(state).getAsJsonObject().getAsJsonObject("report");
     }
 
     private static void assertRestoredBoard(String body) {

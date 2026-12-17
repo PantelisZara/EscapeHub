@@ -113,8 +113,60 @@ public final class AlpsInvestigation {
     }
 
     private EvidenceBoard board = new EvidenceBoard();
+    private Long startedAtMillis;
+    private Report report = new Report("", false, null);
 
-    public record BoardCheckpoint(Set<String> findings, EvidenceBoard board) { }
+    public record Report(String suspect, boolean needsReview, Long durationSeconds) { }
+
+    public record BoardCheckpoint(Set<String> findings, EvidenceBoard board, Long startedAtMillis, Report report) { }
+
+    public void start(long now) {
+        if (startedAtMillis == null) {
+            startedAtMillis = now;
+        }
+    }
+
+    public Report report() {
+        return report;
+    }
+
+    public boolean completed() {
+        return report.durationSeconds() != null;
+    }
+
+    public int updateReport(Map<String, String> form, long now) {
+        if (!board.readyForAccusation()) {
+            return 403;
+        }
+        if (!form.keySet().equals(Set.of("report", "suspect"))) {
+            return 400;
+        }
+        String suspect = form.get("suspect");
+        if (PEOPLE.stream().noneMatch(person -> person.id().equals(suspect))) {
+            return 422;
+        }
+        return switch (form.get("report")) {
+            case "select" -> {
+                if (completed()) {
+                    yield 409;
+                }
+                report = new Report(suspect, false, null);
+                yield 200;
+            }
+            case "submit" -> {
+                if (!report.suspect().equals(suspect)) {
+                    yield 409;
+                }
+                if (!completed()) {
+                    report = "person-vincent".equals(suspect)
+                            ? new Report(suspect, false, Math.max(0, now - startedAtMillis) / 1000)
+                            : new Report(suspect, true, null);
+                }
+                yield 200;
+            }
+            default -> 400;
+        };
+    }
 
     public boolean boardAvailable() {
         return collected.contains(FALSE_ALIBI);
@@ -130,7 +182,11 @@ public final class AlpsInvestigation {
     }
 
     public BoardCheckpoint checkpoint() {
-        return new BoardCheckpoint(Set.copyOf(collected), board);
+        return checkpoint(board);
+    }
+
+    public BoardCheckpoint checkpoint(EvidenceBoard updatedBoard) {
+        return new BoardCheckpoint(Set.copyOf(collected), updatedBoard, startedAtMillis, report);
     }
 
     public void acceptBoard(EvidenceBoard updatedBoard) {
@@ -140,14 +196,18 @@ public final class AlpsInvestigation {
     public void restoreFindings(BoardCheckpoint checkpoint) {
         collected.clear();
         collected.addAll(checkpoint.findings());
+        report = checkpoint.report() == null ? new Report("", false, null) : checkpoint.report();
     }
 
     public void restoreBoardCheckpoint(BoardCheckpoint checkpoint, MissionDefinition mission) {
         restoreFindings(checkpoint);
         board = checkpoint.board();
-        puzzles(mission).restoreBoardCheckpoint();
-        stationVerified = true;
-        coldTemperatureFound = true;
+        startedAtMillis = checkpoint.startedAtMillis();
+        if (boardAvailable()) {
+            puzzles(mission).restoreBoardCheckpoint();
+            stationVerified = true;
+            coldTemperatureFound = true;
+        }
     }
 
     public AlpsPuzzles puzzles(MissionDefinition mission) {
