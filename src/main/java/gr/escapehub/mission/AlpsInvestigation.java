@@ -2,6 +2,7 @@ package gr.escapehub.mission;
 
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 public final class AlpsInvestigation {
@@ -11,7 +12,7 @@ public final class AlpsInvestigation {
     public static final String OLD_STATEMENT = "k17-next-of-kin";
     public static final String TRANSFER = "spiez-transfer-receipt";
     private static final String ACCESS = "simon-access";
-    private static final String FALSE_ALIBI = "vincent-spiez";
+    static final String FALSE_ALIBI = "vincent-spiez";
 
     private static final List<Dialogue> DIALOGUES = List.of(
             secondary("bruce", "Bruce Blue", "arrival", "Πρόσεξες τον White όταν επιβιβάστηκε;",
@@ -54,6 +55,11 @@ public final class AlpsInvestigation {
                     "Του άνοιξα για να πάρει το φάρμακό του. Δεν κατέγραψα την επίσκεψη.", "clara"),
             new Dialogue(FALSE_ALIBI, "vincent", "Vincent Violet", "Παρουσίαση τεκμηρίου",
                     "Βγήκα για να πάρω τα γυαλιά μου. Μετά γύρισα στη θέση μου.", TRANSFER));
+    private static final List<Person> PEOPLE = DIALOGUES.stream()
+            .filter(dialogue -> dialogue.id().equals(dialogue.npcId()))
+            .map(dialogue -> new Person("person-" + dialogue.npcId(), dialogue.npcId(), dialogue.npc()))
+            .toList();
+
     private static final List<Finding> DOCUMENTS = List.of(
             new Finding(AlpsPuzzles.IDENTITY, "", "Πραγματική ταυτότητα",
                     "Το βιβλιάριο του William White ταιριάζει με εκείνο του Richard Red.", false),
@@ -83,6 +89,12 @@ public final class AlpsInvestigation {
 
     public record Turn(int status, Reply reply) { }
 
+    public record Person(String id, String npcId, String name) { }
+
+    public List<Person> people() {
+        return PEOPLE;
+    }
+
     public record Finding(String id, String npcId, String npc, String statement, boolean contradiction) { }
 
     private static Dialogue secondary(String npcId, String npc, String topic, String prompt, String statement) {
@@ -98,6 +110,44 @@ public final class AlpsInvestigation {
         Finding finding() {
             return new Finding(id, npcId, npc, statement, !evidence.isEmpty());
         }
+    }
+
+    private EvidenceBoard board = new EvidenceBoard();
+
+    public record BoardCheckpoint(Set<String> findings, EvidenceBoard board) { }
+
+    public boolean boardAvailable() {
+        return collected.contains(FALSE_ALIBI);
+    }
+
+    public EvidenceBoard.Edit editBoard(Map<String, String> form) {
+        if (!boardAvailable()) {
+            return new EvidenceBoard.Edit(403, board);
+        }
+        var available = new HashSet<>(collected);
+        PEOPLE.forEach(person -> available.add(person.id()));
+        return board.edit(form, available);
+    }
+
+    public BoardCheckpoint checkpoint() {
+        return new BoardCheckpoint(Set.copyOf(collected), board);
+    }
+
+    public void acceptBoard(EvidenceBoard updatedBoard) {
+        board = updatedBoard;
+    }
+
+    public void restoreFindings(BoardCheckpoint checkpoint) {
+        collected.clear();
+        collected.addAll(checkpoint.findings());
+    }
+
+    public void restoreBoardCheckpoint(BoardCheckpoint checkpoint, MissionDefinition mission) {
+        restoreFindings(checkpoint);
+        board = checkpoint.board();
+        puzzles(mission).restoreBoardCheckpoint();
+        stationVerified = true;
+        coldTemperatureFound = true;
     }
 
     public AlpsPuzzles puzzles(MissionDefinition mission) {

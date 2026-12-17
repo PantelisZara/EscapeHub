@@ -75,6 +75,12 @@ public final class AlpsPuzzles {
         return progress.solvedPaths().contains(path);
     }
 
+    void restoreBoardCheckpoint() {
+        progress.recordSolved(IDENTITY);
+        progress.recordSolved(LUGGAGE);
+        recordTransfer();
+    }
+
     void recordTransfer() {
         progress.recordSolved("spiez-transfer");
     }

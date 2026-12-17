@@ -201,8 +201,10 @@ const journalGroups = [
 ];
 const journalTitles = {
   clara: 'Κατάθεση Clara',
+  'k17-technical-report': 'Τεκμήριο Κ-17',
+  'k17-next-of-kin': 'Παλιά κατάθεση Vincent',
   'simon-access': 'Πρόσβαση στις αποσκευές',
-  vincent: 'Άλλοθι Vincent',
+  vincent: 'Αρχικό άλλοθι Vincent',
   'vincent-spiez': 'Ψεύτικο άλλοθι Vincent'
 };
 
@@ -227,6 +229,16 @@ function vincentPrompt() {
 function renderJournal() {
   const scroll = journal.scrollTop;
   const { findings } = investigation;
+  document.querySelector('#journal-people-list').replaceChildren(...(investigation.people ?? []).map(person => {
+    const row = document.createElement('li');
+    row.dataset.npc = person.npcId;
+    row.append(emblem(person.npcId), person.name);
+    if (!boardPanel.hidden) {
+      enableJournalDrag(row, person.id);
+      row.append(journalPin(person));
+    }
+    return row;
+  }));
   document.querySelector('#journal-empty').hidden = findings.length > 0;
   document.querySelector('#journal-count').textContent = findings.length === 1
     ? '1 καταγραφή' : findings.length + ' καταγραφές';
@@ -248,6 +260,10 @@ function renderJournal() {
       if (finding.npcId) heading.append(emblem(finding.npcId));
       heading.append(findingTitle(finding));
       if (finding.id === 'vincent' && vincentNeedsEvidence()) heading.append(vincentPrompt());
+      if (!boardPanel.hidden) {
+        enableJournalDrag(heading, finding.id);
+        heading.append(journalPin(finding));
+      }
       item.append(heading);
       const statement = document.createElement('p');
       statement.textContent = finding.statement;
@@ -437,6 +453,7 @@ async function loadInterrogation(body, quiet = false) {
   if (!quiet) trainPanel.setAttribute('aria-busy', 'true');
   const questionId = body?.get('question');
   const puzzle = body?.get('puzzle');
+  const boardAction = body?.get('board');
   const physicalStatus = document.querySelector(luggagePanel.hidden ? '#identity-feedback' : '#luggage-feedback');
   const requestedNpc = activeNpc;
   if (!quiet) {
@@ -448,7 +465,7 @@ async function loadInterrogation(body, quiet = false) {
       signal: AbortSignal.timeout(7000),
       ...(body && { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body })
     });
-    if (response.status === 400 && !puzzle) {
+    if (response.status === 400 && !puzzle && !boardAction) {
       status.textContent = 'Η ερώτηση ή το τεκμήριο δεν είναι διαθέσιμα.';
       return;
     }
@@ -472,6 +489,7 @@ async function loadInterrogation(body, quiet = false) {
     }
     renderExaminedDocuments();
     updateTerminalControls();
+    updateBoard(previous.board, boardAction, response.status);
     journalStatus.textContent = '';
     if (puzzle) {
       physicalStatus.textContent = ({
@@ -502,7 +520,7 @@ async function loadInterrogation(body, quiet = false) {
       renderNpcs();
     }
     if (!quiet) status.textContent = '';
-    if (response.status === 409 && !puzzle) {
+    if (response.status === 409 && !puzzle && !boardAction) {
       evidenceForm.hidden = true;
       status.textContent = 'Ο γύρος έχει ήδη αλλάξει.';
     }
@@ -519,6 +537,7 @@ async function loadInterrogation(body, quiet = false) {
     if (investigation.reply && activeNpc === requestedNpc && trainPanel.open && !suspects.hidden) dialogue.focus({ preventScroll: true });
   } catch (error) {
     if (puzzle || !identityPanel.hidden || !luggagePanel.hidden) physicalStatus.textContent = 'Η επικοινωνία διακόπηκε.';
+    if (boardAction) boardStatus.textContent = 'Ο πίνακας δεν αποθηκεύτηκε. Δοκίμασε ξανά.';
     console.warn('Alps interrogation request failed:', error);
     journalStatus.textContent = 'Η ενημέρωση διακόπηκε. Δοκίμασε ανανέωση.';
     if (!quiet) {
@@ -545,6 +564,8 @@ function markJournalRead() {
 }
 
 function closeJournal() {
+  boardPanel.hidden = true;
+  selectedEvidence = '';
   journalScroll = journal.scrollTop;
   journal.hidden = true;
   journalButton.setAttribute('aria-expanded', 'false');
@@ -574,7 +595,7 @@ journal.addEventListener('keydown', event => {
 });
 trainPanel.addEventListener('focusin', event => { lastCarriageFocus = event.target; });
 trainPanel.addEventListener('close', () => {
-  if (trainPanel.open) return;
+  if (trainPanel.open || !boardPanel.hidden) return;
   finishDialogue();
   panelTrigger?.focus({ preventScroll: true });
 });
@@ -906,6 +927,336 @@ for (const action of ['search', 'weather', 'transfer']) {
   });
 }
 
+
+const boardPanel = document.querySelector('#evidence-board');
+const boardButton = document.querySelector('#open-evidence-board');
+const boardSurface = document.querySelector('#evidence-surface');
+const boardCards = document.querySelector('#evidence-cards');
+const boardThreads = document.querySelector('#evidence-threads');
+const boardNotes = document.querySelector('#evidence-notes');
+const boardStatus = document.querySelector('#evidence-status');
+let selectedEvidence = '';
+
+function boardEdit(action, id, fields = {}) {
+  void loadInterrogation(new URLSearchParams({ board: action, id, ...fields }));
+}
+
+function boardTitle(item) {
+  return item.name ?? findingTitle(item);
+}
+
+function enableJournalDrag(element, id) {
+  element.draggable = !Object.hasOwn(investigation.board.cards, id);
+  element.addEventListener('dragstart', event => {
+    event.dataTransfer.setData('text/plain', id);
+    event.dataTransfer.effectAllowed = 'copy';
+  });
+}
+
+function journalPin(finding) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'journal-pin';
+  button.dataset.pin = finding.id;
+  button.textContent = '+';
+  button.setAttribute('aria-label', 'Καρφίτσωσε ' + boardTitle(finding));
+  button.disabled = Object.hasOwn(investigation.board.cards, finding.id);
+  button.addEventListener('click', () => {
+    const offset = Object.keys(investigation.board.cards).length * 115;
+    boardEdit('pin', finding.id, { x: 90 + offset % 800, y: 70 + offset % 720 });
+  });
+  return button;
+}
+
+function boardPosition(clientX, clientY) {
+  const box = boardCards.getBoundingClientRect();
+  const card = boardCards.firstElementChild;
+  const css = getComputedStyle(boardSurface);
+  const width = card?.offsetWidth ?? parseFloat(css.getPropertyValue('--evidence-card-width'));
+  const height = card?.offsetHeight ?? parseFloat(css.getPropertyValue('--evidence-card-height'));
+  const normalize = (point, offset, size, item) =>
+    Math.min(1000, Math.max(0, Math.round(1000 * (point - offset - item / 2) / Math.max(1, size - item))));
+  return {x: normalize(clientX, box.x, box.width, width), y: normalize(clientY, box.y, box.height, height)};
+}
+
+function positionCard(card, position) {
+  card.style.setProperty('--pin-x', position.x / 1000);
+  card.style.setProperty('--pin-y', position.y / 1000);
+}
+
+function boardNotesToDisplay() {
+  return investigation.board.notes.filter(note => note.id !== 'main-suspect');
+}
+
+function threadEndpoints(first, second) {
+  const center = ({ left, right, top, bottom }) => [(left + right) / 2, (top + bottom) / 2];
+  const a = center(first);
+  const b = center(second);
+  const edge = (rect, [x, y], [targetX, targetY]) => {
+    const dx = targetX - x;
+    const dy = targetY - y;
+    const scale = Math.max(Math.abs(dx) / (rect.right - x), Math.abs(dy) / (rect.bottom - y));
+    return scale ? [x + dx / scale, y + dy / scale] : [x, y];
+  };
+  return [edge(first, a, b), edge(second, b, a)];
+}
+
+function notePin(start, end, width, height, surface, occupied) {
+  const point = fraction => start.map((value, axis) => value + fraction * (end[axis] - value));
+  const fits = ([x, y]) => {
+    const left = x - width / 2;
+    const right = x + width / 2;
+    const bottom = y + height;
+    return left >= 0 && right <= surface.width && y >= 0 && bottom <= surface.height &&
+      occupied.every(card => right + 4 <= card.left || left - 4 >= card.right ||
+        bottom + 4 <= card.top || y - 4 >= card.bottom);
+  };
+
+  // Slide the pin along the straight thread to find room for the label.
+  const middle = point(.5);
+  if (fits(middle)) return middle;
+  for (let step = 1; step <= 9; step++) {
+    for (const direction of [-1, 1]) {
+      const pin = point(.5 + direction * step * .05);
+      if (fits(pin)) return pin;
+    }
+  }
+  return middle;
+}
+
+function visibleConnections(confirmed, bounds) {
+  const unique = new Map();
+  for (const { first, second } of confirmed) {
+    if (bounds.has(first) && bounds.has(second)) unique.set([first, second].sort().join('/'), [first, second]);
+  }
+  return [...unique.values()];
+}
+
+function drawThreads() {
+  const box = boardCards.getBoundingClientRect();
+  const bounds = new Map(Array.from(boardCards.children, card => {
+    const rect = card.getBoundingClientRect();
+    return [card.dataset.evidence, {
+      left: rect.left - box.left, right: rect.right - box.left,
+      top: rect.top - box.top, bottom: rect.bottom - box.top
+    }];
+  }));
+  const confirmed = investigation.board.connections;
+  for (const [index, note] of boardNotesToDisplay().entries()) {
+    const support = confirmed.find(({ first, second }) =>
+      note.anchors.includes(first) && note.anchors.includes(second) && bounds.has(first) && bounds.has(second));
+    if (!support) continue;
+    const [start, end] = threadEndpoints(bounds.get(support.first), bounds.get(support.second));
+    const element = boardNotes.children[index];
+    const width = element.offsetWidth;
+    const height = element.offsetHeight;
+    const [x, y] = notePin(start, end, width, height, box, [...bounds.values()]);
+    element.style.left = x + 'px';
+    element.style.top = (y + height / 2) + 'px';
+    bounds.set(note.id, { left: x - width / 2, right: x + width / 2, top: y, bottom: y + height });
+  }
+
+  boardThreads.replaceChildren(...visibleConnections(confirmed, bounds).map(([first, second]) => {
+    const [start, end] = threadEndpoints(bounds.get(first), bounds.get(second));
+    const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    line.setAttribute('x1', start[0]);
+    line.setAttribute('y1', start[1]);
+    line.setAttribute('x2', end[0]);
+    line.setAttribute('y2', end[1]);
+    line.dataset.first = first;
+    line.dataset.second = second;
+    return line;
+  }));
+  highlightThreads();
+}
+
+function highlightThreads() {
+  for (const line of boardThreads.children) {
+    line.classList.toggle('is-selected',
+      line.dataset.first === selectedEvidence || line.dataset.second === selectedEvidence);
+  }
+}
+
+function selectBoardNode(id) {
+  if (selectedEvidence && selectedEvidence !== id) {
+    const choices = [selectedEvidence, id];
+    const linked = investigation.board.connections.some(edge =>
+      choices.includes(edge.first) && choices.includes(edge.second));
+    boardEdit(linked ? 'unlink' : 'link', selectedEvidence, { other: id });
+    selectedEvidence = '';
+  } else {
+    selectedEvidence = selectedEvidence ? '' : id;
+  }
+  for (const control of boardPanel.querySelectorAll('[data-board-node]')) {
+    control.setAttribute('aria-pressed', String(control.dataset.boardNode === selectedEvidence));
+  }
+  highlightThreads();
+}
+
+function boardCard(finding, position) {
+  const card = document.createElement('article');
+  card.className = 'evidence-card';
+  if (finding.name) {
+    card.classList.add('evidence-person');
+    card.dataset.npc = finding.npcId;
+  }
+  card.dataset.evidence = finding.id;
+  positionCard(card, position);
+  const choose = document.createElement('button');
+  choose.type = 'button';
+  choose.className = 'evidence-select';
+  choose.dataset.boardNode = finding.id;
+  choose.setAttribute('aria-pressed', String(selectedEvidence === finding.id));
+  const icon = emblem(finding.npcId || 'journal');
+  if (finding.id === 'person-vincent' && investigation.board.accusationUnlocked) {
+    card.classList.add('evidence-main-suspect');
+    const label = document.createElement('span');
+    const status = document.createElement('small');
+    status.textContent = 'κύριος ύποπτος';
+    label.append(boardTitle(finding), status);
+    choose.append(icon, label);
+  } else {
+    choose.append(icon, boardTitle(finding));
+  }
+  if (finding.statement) choose.title = finding.statement;
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'evidence-remove';
+  remove.textContent = '×';
+  remove.setAttribute('aria-label', 'Αφαίρεσε ' + boardTitle(finding));
+  remove.addEventListener('click', () => boardEdit('remove', finding.id));
+  card.append(choose, remove);
+  let dragged = false;
+  choose.addEventListener('click', () => {
+    if (!dragged) selectBoardNode(finding.id);
+  });
+  choose.addEventListener('keydown', event => {
+    const movement = { ArrowLeft: [-45, 0], ArrowRight: [45, 0], ArrowUp: [0, -45], ArrowDown: [0, 45] };
+    const delta = movement[event.key];
+    if (!delta) return;
+    event.preventDefault();
+    dragged = false;
+    const clamp = value => Math.max(0, Math.min(1000, value));
+    boardEdit('move', finding.id, { x: clamp(position.x + delta[0]), y: clamp(position.y + delta[1]) });
+  });
+  choose.addEventListener('pointerdown', event => {
+    if (event.button !== 0) return;
+    dragged = false;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const original = card.getBoundingClientRect();
+    let next = position;
+    choose.setPointerCapture(event.pointerId);
+    choose.onpointermove = move => {
+      const dx = move.clientX - startX;
+      const dy = move.clientY - startY;
+      if (!dragged && Math.hypot(dx, dy) < 6) return;
+      dragged = true;
+      next = boardPosition(original.x + original.width / 2 + dx, original.y + original.height / 2 + dy);
+      positionCard(card, next);
+      drawThreads();
+    };
+    choose.onpointerup = () => {
+      choose.onpointermove = null;
+      if (dragged) boardEdit('move', finding.id, next);
+    };
+    choose.onpointercancel = () => {
+      choose.onpointermove = null;
+      positionCard(card, position);
+      drawThreads();
+    };
+  });
+  return card;
+}
+
+function renderBoard() {
+  const { cards, accusationUnlocked } = investigation.board;
+  const notes = boardNotesToDisplay();
+  const active = document.activeElement;
+  const focus = active.closest('[data-evidence]')?.dataset.evidence ?? active.dataset.boardNode;
+  const wasRemoving = active.classList.contains('evidence-remove');
+  const items = new Map([...investigation.findings, ...investigation.people].map(item => [item.id, item]));
+  if (!Object.hasOwn(cards, selectedEvidence) && !notes.some(note => note.id === selectedEvidence)) {
+    selectedEvidence = '';
+  }
+  boardCards.replaceChildren(...Object.entries(cards).map(([id, position]) => boardCard(items.get(id), position)));
+  boardNotes.replaceChildren(...notes.map(note => {
+    const element = document.createElement('button');
+    element.className = 'evidence-note';
+    element.textContent = note.label;
+    element.type = 'button';
+    element.dataset.boardNode = note.id;
+    element.setAttribute('aria-pressed', String(selectedEvidence === note.id));
+    element.addEventListener('click', () => selectBoardNode(note.id));
+    return element;
+  }));
+  if (focus) {
+    const card = Array.from(boardCards.children).find(item => item.dataset.evidence === focus);
+    const control = Array.from(boardNotes.children).find(item => item.dataset.boardNode === focus);
+    (card?.children[wasRemoving ? 1 : 0] ?? control ?? document.querySelector('#evidence-board-title'))
+      .focus({ preventScroll: true });
+  }
+  document.querySelector('#evidence-ready').hidden = !accusationUnlocked;
+  drawThreads();
+}
+
+function updateBoard(previous, action, statusCode) {
+  const board = investigation.board;
+  boardButton.hidden = !board;
+  if (!board) return;
+  if (previous) {
+    for (const note of board.notes) {
+      if (!previous.notes.some(item => item.id === note.id)) showCarriageNotice('train-records', note.label);
+    }
+  }
+  if (boardPanel.hidden) return;
+  if (action) {
+    boardStatus.textContent = {
+      409: 'Ο πίνακας έχει ήδη ενημερωθεί.',
+      422: action === 'link' ? 'Τα τεκμήρια δεν συνδέονται.' : 'Το τεκμήριο δεν είναι διαθέσιμο.'
+    }[statusCode] ?? '';
+  }
+  if (action || JSON.stringify(previous) !== JSON.stringify(board)) {
+    const pinned = document.activeElement.dataset.pin;
+    renderBoard();
+    renderJournal();
+    if (pinned) {
+      const pin = Array.from(journal.querySelectorAll('[data-pin]')).find(button => button.dataset.pin === pinned);
+      const card = Array.from(boardCards.children).find(item => item.dataset.evidence === pinned);
+      (pin && !pin.disabled ? pin : card?.firstElementChild)?.focus({ preventScroll: true });
+    }
+  }
+}
+
+boardButton.addEventListener('click', () => {
+  if (!investigation.board) return;
+  trainPanel.close();
+  boardPanel.hidden = false;
+  journal.hidden = false;
+  journalButton.setAttribute('aria-expanded', 'true');
+  renderJournal();
+  renderBoard();
+  document.querySelector('#evidence-board-title').focus();
+});
+function closeBoard() {
+  closeJournal();
+  boardButton.focus();
+}
+document.querySelector('#close-evidence-board').addEventListener('click', closeBoard);
+boardPanel.addEventListener('keydown', event => {
+  if (event.key === 'Escape') closeBoard();
+});
+boardSurface.addEventListener('dragover', event => event.preventDefault());
+boardSurface.addEventListener('drop', event => {
+  event.preventDefault();
+  const id = event.dataTransfer.getData('text/plain');
+  if ([...investigation.findings, ...investigation.people].some(item => item.id === id)) {
+    boardEdit('pin', id, boardPosition(event.clientX, event.clientY));
+  }
+});
+window.addEventListener('resize', () => {
+  if (!boardPanel.hidden) drawThreads();
+});
 
 const caseBrief = document.querySelector('#train-case-brief');
 document.querySelector('#open-case-brief').addEventListener('click', () => {
