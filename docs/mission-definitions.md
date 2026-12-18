@@ -1,56 +1,53 @@
-# Mission definitions
+# Αρχιτεκτονική και παράδοση
 
-`src/main/resources/missions/catalog.properties` is UTF-8 data with a list of stable mission IDs.
-Each ID has a title, inclusive player bounds, and an optional list of `path-id:puzzle-type` pairs.
-Use the existing Java puzzle types. A mission with no paths is a planning entry, not a playable route.
-The Lighthouse uses this catalog at startup and retains its two fixed seats.
+```mermaid
+flowchart LR
+    UI["HTML · CSS · JS"] --> Server["Java 21 · HTTP"]
+    Server --> Rules["mission · κανόνες"]
+    Server --> Store["account · ShiftStore"] --> DB[("SQLite")]
+    Server --> Clients["API clients"] --> Providers["Δημόσιες πηγές"]
+    Clients --> Snapshots["Snapshots"]
+```
 
-The catalog contains shareable metadata only. Puzzle answers and unlock conditions stay server-side.
-Keep canonical content that must remain private out of the public Git repository, public image,
-and static web resources. A private content loader is outside this issue.
+Ο server επικυρώνει πρόσβαση, ρόλους, γρίφους και ολοκλήρωση. Το UI συγχρονίζεται με polling.
+Η κοινή κατάσταση αποθηκεύεται σε SQLite πριν επιβεβαιωθεί η αλλαγή.
 
-## Proposed handoff for #18
+| Πίνακες | Δεδομένα |
+|---|---|
+| `accounts`, `teams`, `team_members` | Λογαριασμοί, ομάδες και μέλη |
+| `team_shifts` | Ενεργή πρόοδος Φάρου, revision και χρόνος |
+| `alps_shifts` | Checkpoint Άλπεων ανά ομάδα ή solo, μαζί με τελικό πόρισμα |
 
-Persist progress by stable mission ID and run ID, scoped to the authorized team or solo account.
-Use path IDs from the definition as progress keys. Keep mutable progress and revisions separate from
-the definition. This issue does not change the SQLite schema or define serialization for existing runs.
-Confirm the stored state and migration format with the owner of #18 before implementing persistence.
+Ο Φάρος καθαρίζει την αποθηκευμένη βάρδια κατά την ολοκλήρωση. Οι Άλπεις διατηρούν το πόρισμα και τον χρόνο.
 
-## Alpine lobby
+## Τεχνικές αποφάσεις
 
-`/alps` uses the `elvetikes-alpeis` definition. Solo runs are scoped to the signed-in account.
-Team runs are scoped to the existing team. Each participant selects one role, then the team creator
-starts with two to four participants. The server distributes remaining roles at start and freezes
-the assignments for that run. Leaving the team clears that member's selection and returns the
-participants to the lobby if a run had started.
+- `missions/catalog.properties`: metadata, όρια παικτών και τύποι διαδρομών. Οι υπάρχοντες γρίφοι χρησιμοποιούν κοινές κλάσεις και ειδικούς handlers. Η πλήρης προσθήκη αποστολής από δεδομένα εκκρεμεί στο [#28](https://github.com/PantelisZara/EscapeHub/issues/28).
+- SQLite/JDBC για τοπική εκτέλεση, με checkpoints και μόνιμο Docker volume.
+- Επαληθευμένα [snapshots](snapshots/README.md), timeouts και fallback για σταθερές λύσεις.
 
-The lobby state lives in memory. After starting, players can select four carriages. Their panels
-support document comparison, luggage inspection, interrogations and the Analyst terminal.
-The Lighthouse continues to use its existing route and storage.
+## HTTP API
 
-The scene uses a silent MP4 and a WebP poster as fallback. The carriage outlines share the
-video’s 4:3 frame and are traced in 960 × 720 coordinates. A carriage opens its panel directly,
-while the train stays in place. Narrow layouts fit all four carriage hotspots across the scene.
+| Διαδρομή | Ενέργεια / πεδία POST |
+|---|---|
+| `/api/accounts`, `/login` | `username, password` · εγγραφή/είσοδος |
+| `/logout`, `/teams` | `confirm`, `name/code/leave/delete` |
+| `/api/room` | `start=yes/resume/new` |
+| `/api/engine-room` | `action, revision` |
+| `/api/radio`, `/api/archive` | `signal` · `record` ή `setting` |
+| `/api/lantern` | `setting, power, message` |
+| `/alps` | `role` ή `mode=solo/team` |
+| `/api/alps/interrogation` | `question`, `puzzle`, `board` ή `report` και τα πεδία της ενέργειας |
+| `/api/alps/terminal` | `action=search/weather/temperature/transfer`, `query/hour/record` |
 
-### Καταθέσεις στις Ελβετικές Άλπεις
+Οι μεταβολές χρησιμοποιούν form-urlencoded και έλεγχο Origin/session. Το GET στα endpoints κατάστασης επιστρέφει κοινή πρόοδο. Για solo Άλπεις χρησιμοποιείται `?solo`. Σφάλματα πρόσβασης 401/403, φόρμας 400, σύγκρουσης 409 και επιλογής 422.
 
-Τα ευρήματα καταθέσεων καταγράφονται με σταθερό ID ανά ενεργό Alps lobby. Στο solo
-ανήκουν στον παίκτη. Το endpoint επιστρέφει μόνο τις διαθέσιμες ερωτήσεις του
-Ανακριτή και τα ευρήματα που έχουν ήδη αποκτηθεί. Οι επαναλήψεις δεν προσθέτουν
-διπλό εύρημα. Το ημερολόγιο διαβάζει τα ίδια ευρήματα από οποιοδήποτε βαγόνι.
-Το `npcId` παραμένει σταθερό όταν αλλάζει το όνομα που εμφανίζεται στην οθόνη.
+## Definition of Done
 
-Η κατάσταση των καταθέσεων ακολουθεί τη διάρκεια ζωής του Alps lobby στη μνήμη.
-Το `ShiftStore` του #18 αποθηκεύει την πρόοδο του Φάρου. Η αποθήκευση της προόδου
-των Άλπεων μετά από επανεκκίνηση χρειάζεται ξεχωριστή αλλαγή.
+Acceptance tests, επιτυχές CI, εγκεκριμένο PR από άλλο μέλος, ενημερωμένη τεκμηρίωση και συγχρονισμένο issue/board. Το [Excel](../EscapeHub_Excel.xlsx) καταγράφει τις αναθέσεις, τα milestones και τα PRs.
 
-Η σήμανση νέας ερώτησης στο βαγόνι προκύπτει από διαθέσιμη ερώτηση του server.
-Οι αντιφάσεις επισημαίνονται μόνο όταν ο server επιστρέψει το αντίστοιχο εύρημα.
-Τα έγγραφα, η αποσκευή και το τερματικό καταγράφουν ευρήματα στο ίδιο ημερολόγιο.
-Το χρονολόγιο και ο πλήρης πίνακας τεκμηρίων ανήκουν στις εργασίες #65–#67.
+## Έλεγχοι και παρουσίαση
 
-Οι ανακρίσεις έχουν έναν γύρο αρχικών ερωτήσεων ανά πρόσωπο και χωριστό γύρο για
-την παρουσίαση τεκμηρίου. Οι γύροι μοιράζονται το ίδιο ενεργό lobby με τα ευρήματα.
-Η έκδοση κάθε γύρου απορρίπτει παλιές ή διπλές επιλογές. Μετά από άστοχη επιλογή
-ο Ανακριτής μπορεί να επανεξετάσει τον γύρο. Το ημερολόγιο καταγράφει μόνο
-επικυρωμένα ευρήματα και διατηρεί τα ίδια IDs για τις επόμενες εργασίες.
+- [v0.2.0](https://github.com/PantelisZara/EscapeHub/releases/tag/v0.2.0) · [έλεγχοι αποδοχής #87](https://github.com/PantelisZara/EscapeHub/pull/87) · [CI](https://github.com/PantelisZara/EscapeHub/actions/runs/50116263514).
+- PIT στο #87: αρχική εκτέλεση 265/300 (88%), στοχευμένος επανέλεγχος 9 αρχικών εκκρεμοτήτων. Εντολή: `./mvnw -B -Ppit test-compile org.pitest:pitest-maven:mutationCoverage` (PowerShell: `.\mvnw.cmd`).
+- Demo 8–10 λεπτά: εκκίνηση Docker και λογαριασμοί, Φάρος δύο παικτών, Άλπεις με ρόλους και πόρισμα, τεχνική συζήτηση για SQLite, APIs, tests και PRs. Προετοιμασμένες βάρδιες επιτρέπουν την επίδειξη των δύο καταλήξεων.

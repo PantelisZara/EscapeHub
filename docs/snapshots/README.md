@@ -1,12 +1,10 @@
 # Πηγές του Φυλακίου
 
-Το Wikidata δίνει τις συντεταγμένες του [Φάρου Ακρωτηρίου](https://www.wikidata.org/wiki/Q60750512) από την ιδιότητα `P625`. Ο παίκτης χρησιμοποιεί την ενσωματωμένη σελίδα αναζήτησης του Wikidata και καταχωρίζει το αναγνωριστικό της εγγραφής στο παιχνίδι. Τα δεδομένα του Wikidata διατίθενται με [CC0](https://www.wikidata.org/wiki/Wikidata:Licensing).
+Το [Wikidata](https://www.wikidata.org/wiki/Q60750512) δίνει συντεταγμένες μέσω `P625` ([CC0](https://www.wikidata.org/wiki/Wikidata:Licensing)). Ο παίκτης καταχωρίζει το αναγνωριστικό από την ενσωματωμένη αναζήτηση.
 
-Οι συντεταγμένες τροφοδοτούν το ιστορικό API του Open-Meteo. Το [ωριαίο snapshot](../../src/main/resources/data/akrotiri-weather.csv) καλύπτει τη βάρδια της 23/11/2024, σε ώρα Ελλάδας. Χρησιμοποιεί το μοντέλο ERA5, με ριπές σε km/h και διεύθυνση ανέμου σε μοίρες. Πρόκειται για ιστορική επανάλυση της οποίας τα δεδομένα παρέχονται από το Open-Meteo με [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Η εφαρμογή αντιστοιχίζει τις μοίρες στα οκτώ σημεία του ορίζοντα. [Τεκμηρίωση Open-Meteo](https://open-meteo.com/en/docs/historical-weather-api) · [Κλήση για το snapshot](https://archive-api.open-meteo.com/v1/archive?latitude=36.35779&longitude=25.35706&start_date=2024-11-23&end_date=2024-11-23&hourly=wind_gusts_10m,wind_direction_10m&timezone=Europe%2FAthens&models=era5&format=csv)
+Το [ωριαίο snapshot](../../src/main/resources/data/akrotiri-weather.csv) του Open-Meteo δίνει ριπές και διεύθυνση ανέμου στις 23/11/2024 (ERA5, ώρα Ελλάδας, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). Η διεύθυνση της μέγιστης ριπής καθορίζει τη ρύθμιση. [Τεκμηρίωση Open-Meteo](https://open-meteo.com/en/docs/historical-weather-api) · [Κλήση για το snapshot](https://archive-api.open-meteo.com/v1/archive?latitude=36.35779&longitude=25.35706&start_date=2024-11-23&end_date=2024-11-23&hourly=wind_gusts_10m,wind_direction_10m&timezone=Europe%2FAthens&models=era5&format=csv)
 
-Η διεύθυνση του ανέμου την ώρα της μεγαλύτερης ριπής στο παράθυρο της βάρδιας καθορίζει τη ρύθμιση που δέχεται το Φυλάκιο και το φανάρι. Το demo φορτώνει το snapshot από προεπιλογή. Με ενεργό το `ESCAPEHUB_LIVE_ARCHIVE`, το ωριαίο δελτίο φορτώνεται μία φορά στην εκκίνηση. Ο server χρησιμοποιεί το snapshot όταν η ζωντανή απόκριση αποτυγχάνει ή έχει μη έγκυρα δεδομένα. Η ενσωματωμένη σελίδα αναζήτησης απαιτεί πρόσβαση στο Wikidata.
-
-Το [παλαιότερο snapshot συντεταγμένων](akrotiri-lighthouse.json) κρατά την προέλευση των δεδομένων της πρώτης έκδοσης του γρίφου.
+Προεπιλογή το snapshot. `ESCAPEHUB_LIVE_ARCHIVE=true` ενεργοποιεί μια κλήση στην εκκίνηση, με fallback σε αστοχία ή αλλαγή της λύσης. Η αναζήτηση Wikidata χρειάζεται Internet.
 
 ## Spiez · Alpine terminal
 
@@ -18,10 +16,6 @@ Retrieved 2026-12-14. The snapshot resources are in `src/main/resources/data`.
   returned hourly temperature at 2 m in °C, in Europe/Zurich (UTC+01:00 on
   2025-02-14). [Provider documentation and attribution](https://open-meteo.com/en/docs/historical-weather-api).
 
-Use remains subject to each provider's terms. The captured dataset is attributed
-in the terminal. The weather grid represents modelled area conditions. The
-train, procedure and individual records are fictional. Matching live
-temperatures are displayed as live data. Failure or revision of the temperature
-series selects the verified snapshot for the same query. Only an exact Spiez
-station search has an offline station fallback. Use `ESCAPEHUB_ALPS_LIVE=false`
-to exercise offline mode without reaching either provider.
+Οι πηγές αποδίδονται στο τερματικό. Τα μετεωρολογικά δεδομένα αφορούν την περιοχή. Η ιστορία είναι φανταστική. Ο server κρατά το snapshot σε αστοχία ή ασύμβατη αναθεώρηση. `ESCAPEHUB_ALPS_LIVE=false` για offline λειτουργία.
+
+Οι clients χρησιμοποιούν περιγραφικό User-Agent, timeouts και περιορισμό κλήσεων (cache στις Άλπεις). Τα tests χρησιμοποιούν fixtures και ελεγχόμενες αστοχίες.

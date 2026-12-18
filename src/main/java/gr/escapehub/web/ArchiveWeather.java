@@ -50,16 +50,24 @@ record ArchiveWeather(List<WindHour> hours) {
     }
 
     static ArchiveWeather load(boolean liveArchive) throws IOException {
+        return load(liveArchive, ArchiveWeather::open);
+    }
+
+    static ArchiveWeather load(boolean liveArchive, ConnectionOpener opener) throws IOException {
+        ArchiveWeather verified = snapshot();
         if (liveArchive) {
             try {
-                ArchiveWeather weather = live(WIKIDATA, OPEN_METEO, ArchiveWeather::open);
-                System.out.println("Archive weather loaded from Wikidata and Open-Meteo.");
-                return weather;
+                ArchiveWeather weather = live(WIKIDATA, OPEN_METEO, opener);
+                if (weather.setting().equals(verified.setting())) {
+                    System.out.println("Archive weather loaded from Wikidata and Open-Meteo.");
+                    return weather;
+                }
+                System.err.println("Live archive changed the required setting; using the verified snapshot.");
             } catch (IOException unavailable) {
                 System.err.println("Live archive unavailable; using the verified snapshot: " + unavailable.getMessage());
             }
         }
-        return snapshot();
+        return verified;
     }
 
     static ArchiveWeather snapshot() throws IOException {
