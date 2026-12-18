@@ -8,10 +8,10 @@
 
 ## Docker
 
-Τρέξε την έκδοση 0.1.5 σε PowerShell (Docker Desktop με Linux containers), Linux ή macOS.
+Τρέξε την έκδοση 0.2.0 σε PowerShell (Docker Desktop με Linux containers), Linux ή macOS.
 
 ```sh
-docker run --rm -p 127.0.0.1:8080:8080 -v escapehub-accounts:/var/lib/escapehub ghcr.io/panteliszara/escapehub:v0.1.5
+docker run --rm -p 127.0.0.1:8080:8080 -v escapehub-accounts:/var/lib/escapehub ghcr.io/panteliszara/escapehub:v0.2.0
 ```
 
 Για να τρέξεις με Compose το image του `main`, από τον φάκελο του repo:
@@ -22,13 +22,13 @@ docker compose up --pull never
 ```
 
 Για συγκεκριμένη έκδοση, όρισε το πλήρες image πριν το `pull`.
-Σε Linux ή macOS χρησιμοποίησε `export ESCAPEHUB_IMAGE=ghcr.io/panteliszara/escapehub:v0.1.5`.
-Σε PowerShell χρησιμοποίησε `$env:ESCAPEHUB_IMAGE = 'ghcr.io/panteliszara/escapehub:v0.1.5'`.
+Σε Linux ή macOS χρησιμοποίησε `export ESCAPEHUB_IMAGE=ghcr.io/panteliszara/escapehub:v0.2.0`.
+Σε PowerShell χρησιμοποίησε `$env:ESCAPEHUB_IMAGE = 'ghcr.io/panteliszara/escapehub:v0.2.0'`.
 Το volume `accounts` διατηρεί λογαριασμούς, ομάδες και αποθηκευμένη πρόοδο.
 
 Για offline εκτέλεση των Άλπεων, τράβηξε ή χτίσε το image εκ των προτέρων.
 Όρισε `export ESCAPEHUB_ALPS_LIVE=false` ή, σε PowerShell,
-`$env:ESCAPEHUB_ALPS_LIVE = 'false'`. Έπειτα τρέξε `docker compose up --pull never`.
+`$env:ESCAPEHUB_ALPS_LIVE = 'false'`. Έπειτα τρέξε `docker compose up --pull never`. Η ενσωματωμένη αναζήτηση Wikidata στον Φάρο χρειάζεται Internet· τα υπόλοιπα δεδομένα του Φάρου προέρχονται από snapshot.
 
 ## Τοπική εκτέλεση
 

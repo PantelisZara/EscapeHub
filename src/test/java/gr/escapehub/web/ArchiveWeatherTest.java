@@ -94,6 +94,32 @@ class ArchiveWeatherTest {
         assertThat(archive.setting()).isEqualTo(setting);
     }
 
+    @ParameterizedTest
+    @CsvSource({"350, true", "90, false"})
+    void liveRevisionsCannotChangeTheSnapshotSetting(int degrees, boolean acceptsLive) throws IOException {
+        String revised = fixture().replace("T17:00,60.8,348", "T17:00,60.8," + degrees);
+        var coordinates = mock(HttpURLConnection.class);
+        var weather = mock(HttpURLConnection.class);
+        when(coordinates.getResponseCode()).thenReturn(200);
+        when(coordinates.getInputStream()).thenReturn(new ByteArrayInputStream(
+                ("<api><value latitude=\"36.35780\" longitude=\"25.35707\""
+                        + " globe=\"http://www.wikidata.org/entity/Q2\"/></api>").getBytes(StandardCharsets.UTF_8)));
+        when(weather.getResponseCode()).thenReturn(200);
+        when(weather.getInputStream()).thenReturn(new ByteArrayInputStream(revised.getBytes(StandardCharsets.UTF_8)));
+        var archive = ArchiveWeather.load(true, uri ->
+                uri.getHost().equals("www.wikidata.org") ? coordinates : weather);
+
+        assertThat(archive.setting()).isEqualTo(ArchiveWeather.snapshot().setting());
+        assertThat(archive).isEqualTo(acceptsLive ? ArchiveWeather.parseWeather(revised) : ArchiveWeather.snapshot());
+    }
+
+    @Test
+    void failedLiveRequestUsesTheSnapshot() throws IOException {
+        var archive = ArchiveWeather.load(true, uri -> { throw new SocketTimeoutException("Read timed out"); });
+
+        assertThat(archive).isEqualTo(ArchiveWeather.snapshot());
+    }
+
     @Test
     void rejectsAnAmbiguousPeakGust() throws IOException {
         String weather = fixture().replace("T16:00,55.8,330", "T16:00,60.8,330");
