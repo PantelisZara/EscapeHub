@@ -29,7 +29,7 @@ public final class AccountRegistry {
     private static final String UNKNOWN_ACCOUNT_HASH = PasswordHasher.hash("unused account password");
     private static final String INSERT_ACCOUNT =
             "INSERT INTO accounts (username, password_hash, created_at) VALUES (?, ?, ?)";
-    private static final int SCHEMA_VERSION = 5;
+    private static final int SCHEMA_VERSION = 6;
     private static final int BUSY_TIMEOUT_MS = 5_000;
 
     private final String databaseUrl;
@@ -194,6 +194,25 @@ public final class AccountRegistry {
                                 scope TEXT PRIMARY KEY NOT NULL,
                                 team_code TEXT REFERENCES teams(code) ON DELETE CASCADE,
                                 snapshot TEXT NOT NULL
+                            )
+                            """);
+                }
+                if (version < 6) {
+                    statement.executeUpdate("""
+                            CREATE TABLE IF NOT EXISTS custom_missions (
+                                code TEXT PRIMARY KEY NOT NULL,
+                                owner TEXT NOT NULL COLLATE NOCASE REFERENCES accounts(username),
+                                definition TEXT NOT NULL,
+                                published INTEGER NOT NULL DEFAULT 0
+                            )
+                            """);
+                    statement.executeUpdate("""
+                            CREATE TABLE IF NOT EXISTS custom_runs (
+                                mission_code TEXT NOT NULL REFERENCES custom_missions(code) ON DELETE CASCADE,
+                                scope TEXT NOT NULL,
+                                team_code TEXT REFERENCES teams(code) ON DELETE CASCADE,
+                                state TEXT NOT NULL,
+                                PRIMARY KEY (mission_code, scope)
                             )
                             """);
                 }

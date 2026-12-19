@@ -15,6 +15,7 @@ const roomDetails = document.querySelector('#room-details');
 const roomPlayers = document.querySelector('#room-players');
 const missionCompletion = document.querySelector('#mission-completion');
 const completionDate = new Intl.DateTimeFormat('el-GR', { dateStyle: 'medium', timeStyle: 'medium' });
+const missionQuery = location.search.startsWith('?mission=') ? location.search : '';
 const enginePath = '/api/engine-room';
 const lighthouseGlow = document.querySelector('#lighthouse-glow');
 const lantern = document.querySelector('#lantern-dialog');
@@ -366,7 +367,7 @@ function acceptState(next, action, status = 200) {
 }
 
 function postForm(path, form) {
-  return fetch(path, {
+  return fetch(path + missionQuery, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams(form),
@@ -376,7 +377,7 @@ function postForm(path, form) {
 
 async function loadLobbyStatus() {
   try {
-    const response = await fetch('/api/room', { signal: AbortSignal.timeout(6000) });
+    const response = await fetch('/api/room' + missionQuery, { signal: AbortSignal.timeout(6000) });
     if (response.ok) {
       lobbyState = await response.json();
       render();
@@ -388,7 +389,7 @@ async function loadLobbyStatus() {
 
 async function loadState() {
   try {
-    const response = await fetch(enginePath, { signal: AbortSignal.timeout(6000) });
+    const response = await fetch(enginePath + missionQuery, { signal: AbortSignal.timeout(6000) });
     if (response.status === 401) {
       showMissingRoom();
       await loadLobbyStatus();
@@ -398,7 +399,7 @@ async function loadState() {
     acceptState(await response.json());
     if (archive.open && !archiveClue?.identified) await loadArchive();
     if (radio.open) {
-      await acceptRadio(await fetch(radioPath, { signal: AbortSignal.timeout(6000) }));
+      await acceptRadio(await fetch(radioPath + missionQuery, { signal: AbortSignal.timeout(6000) }));
     }
   } catch {
     showDisconnected();
@@ -406,7 +407,7 @@ async function loadState() {
 }
 
 async function loadArchive() {
-  const response = await fetch(archivePath, { signal: AbortSignal.timeout(6000) });
+  const response = await fetch(archivePath + missionQuery, { signal: AbortSignal.timeout(6000) });
   if (response.status === 401) {
     showMissingRoom();
     return;

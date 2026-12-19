@@ -76,6 +76,16 @@ public final class AlpsInvestigation {
                             + "Υπέγραψαν ο παραλήπτης, ο υπάλληλος και ο Simon Silver.",
                     false));
 
+    private final TemplateSettings.Alps settings;
+
+    public AlpsInvestigation() {
+        this(TemplateSettings.ALPS);
+    }
+
+    public AlpsInvestigation(TemplateSettings.Alps settings) {
+        this.settings = settings;
+    }
+
     private final Set<String> collected = new HashSet<>();
     private boolean stationVerified;
     private Double arrivalTemperature;
@@ -92,7 +102,8 @@ public final class AlpsInvestigation {
     public record Person(String id, String npcId, String name) { }
 
     public List<Person> people() {
-        return PEOPLE;
+        return PEOPLE.stream().map(person -> new Person(person.id(), person.npcId(),
+                settings.text(person.name()))).toList();
     }
 
     public record Finding(String id, String npcId, String npc, String statement, boolean contradiction) { }
@@ -203,7 +214,7 @@ public final class AlpsInvestigation {
         boolean legacyCompletedTerminal = checkpoint.luggage() == null && boardAvailable();
         var luggage = checkpoint.luggage() == null
                 ? new AlpsPuzzles.LuggageCheckpoint(legacyCompletedTerminal, 0) : checkpoint.luggage();
-        puzzles = new AlpsPuzzles(mission);
+        puzzles = new AlpsPuzzles(mission, settings);
         puzzles.restore(collected.contains(AlpsPuzzles.IDENTITY), collected.contains(TRANSFER), luggage);
         stationVerified = checkpoint.stationVerified() || legacyCompletedTerminal;
         arrivalTemperature = checkpoint.arrivalTemperature();
@@ -212,7 +223,7 @@ public final class AlpsInvestigation {
 
     public AlpsPuzzles puzzles(MissionDefinition mission) {
         if (puzzles == null) {
-            puzzles = new AlpsPuzzles(mission);
+            puzzles = new AlpsPuzzles(mission, settings);
         }
         return puzzles;
     }
@@ -282,7 +293,7 @@ public final class AlpsInvestigation {
 
     public List<Question> questions() {
         return DIALOGUES.stream().filter(this::available)
-                .map(item -> new Question(item.id(), item.npcId(), item.npc(), item.prompt(),
+                .map(item -> new Question(item.id(), item.npcId(), settings.text(item.npc()), settings.text(item.prompt()),
                         !item.evidence().isEmpty(), collected.contains(item.id()) ? item.id() : ""))
                 .toList();
     }
@@ -303,7 +314,9 @@ public final class AlpsInvestigation {
         DOCUMENTS.stream().filter(item -> collected.contains(item.id())).forEach(findings::add);
         DIALOGUES.stream().filter(item -> FALSE_ALIBI.equals(item.id()) && collected.contains(item.id()))
                 .map(Dialogue::finding).forEach(findings::add);
-        return List.copyOf(findings);
+        return findings.stream().map(finding -> new Finding(finding.id(), finding.npcId(),
+                settings.text(finding.npc()), settings.text(finding.statement()).replace(AlpsPuzzles.BAG_TAG, settings.bagTag()),
+                finding.contradiction())).toList();
     }
 
     public Turn act(String id, String evidence) {
@@ -325,6 +338,6 @@ public final class AlpsInvestigation {
             statement = ACCESS.equals(id) ? "Αυτό δεν δείχνει ότι άνοιξα την πόρτα."
                     : "Αυτό δεν δείχνει ότι σηκώθηκα από τη θέση μου.";
         }
-        return new Turn(200, new Reply(id, dialogue.npcId(), dialogue.npc(), statement));
+        return new Turn(200, new Reply(id, dialogue.npcId(), settings.text(dialogue.npc()), settings.text(statement)));
     }
 }

@@ -1,0 +1,815 @@
+const $ = selector => document.querySelector(selector);
+const sections = ['library', 'editor', 'game'];
+const status = $('#builder-status');
+const types = { code: 'Κωδικός', sequence: 'Ακολουθία', match: 'Αντιστοίχιση',
+  morse: 'Μορς', lock: 'Κλειδαριά', documents: 'Σύγκριση εγγράφων' };
+const art = { lighthouse: '/lighthouse.png', alps: '/alps-train.webp' };
+let templates = [];
+let draft;
+let draftCode = '';
+let game;
+let mode = 'solo';
+let active = -1;
+let submitting = false;
+let gameRequest = false;
+let pendingSubmission;
+let previewDefinition;
+let previewLoading = false;
+
+function element(tag, label, className) {
+  const node = document.createElement(tag);
+  if (label != null) node.textContent = label;
+  if (className) node.className = className;
+  return node;
+}
+
+function control(label, action, className = 'secondary-button') {
+  const button = element('button', label, className);
+  button.type = 'button';
+  button.addEventListener('click', action);
+  return button;
+}
+
+function show(name) {
+  sections.forEach(section => {
+    $('#builder-' + section).hidden = section !== name;
+  });
+  status.textContent = '';
+}
+
+async function request(path, fields) {
+  const response = await fetch(path, fields ? {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams(fields)
+  } : {});
+  if (response.status === 401) location.href = '/login';
+  return { status: response.status, data: await response.json() };
+}
+
+function errorMessage(code) {
+  return ({
+    400: 'Έλεγξε τα στοιχεία σου.',
+    403: 'Χρειάζεται ομάδα με 2–4 παίκτες.',
+    404: 'Η αποστολή δεν είναι διαθέσιμη.',
+    409: 'Η αποστολή δεν είναι έτοιμη. Για ομαδικό παιχνίδι ξεκινά ο δημιουργός της ομάδας.',
+    422: 'Έλεγξε τα στοιχεία και τις λύσεις των γρίφων.',
+    503: 'Προσωρινό πρόβλημα αποθήκευσης. Δοκίμασε ξανά.'
+  })[code] || 'Η ενέργεια δεν ολοκληρώθηκε.';
+}
+
+async function loadLibrary(notice = '') {
+  game = undefined;
+  pendingSubmission = undefined;
+  show('library');
+  try {
+    const { data, status: code } = await request('/api/builder');
+    if (code !== 200) throw new Error(errorMessage(code));
+    templates = data.templates;
+    document.querySelectorAll('[data-template]').forEach(button => { button.disabled = false; });
+    $('#builder-empty').hidden = data.missions.length > 0;
+    $('#builder-team').textContent = data.team
+      ? 'Η ομάδα σου: ' + data.team
+      : 'Για ομαδικό παιχνίδι δημιούργησε ή διάλεξε ομάδα.';
+    $('#builder-missions').replaceChildren(...data.missions.map(missionCard));
+    status.textContent = notice;
+    if (notice) status.scrollIntoView({ block: 'center' });
+  } catch (error) {
+    status.textContent = [notice, error.message].filter(Boolean).join(' ');
+    if (notice) status.scrollIntoView({ block: 'center' });
+  }
+}
+
+function missionCard(saved) {
+  const card = element('article', null, 'builder-mission');
+  const label = element('div');
+  label.append(element('h3', saved.definition.title),
+    element('small', (saved.published ? 'Δημοσιευμένη' : 'Προσχέδιο') + ' • ' + saved.code,
+      'builder-muted'));
+  const actions = element('div', null, 'builder-card-actions');
+  actions.append(control('Αντιγραφή κωδικού', async () => {
+    try {
+      await navigator.clipboard.writeText(saved.code);
+      status.textContent = 'Ο κωδικός αντιγράφηκε.';
+    } catch {
+      status.textContent = 'Κωδικός: ' + saved.code;
+    }
+  }));
+  if (!saved.published) {
+    actions.append(control('Επεξεργασία', () => openEditor(saved.definition, saved.code)));
+  }
+  actions.append(control('Διαγραφή', async () => {
+    if (!confirm('Να διαγραφεί η αποστολή και η πρόοδός της;')) return;
+    try {
+      const result = await request('/api/builder', { action: 'delete', code: saved.code });
+      if (result.status !== 200) throw new Error(errorMessage(result.status));
+      await loadLibrary();
+    } catch (error) {
+      status.textContent = error.message;
+    }
+  }, 'secondary-button danger-button'));
+  actions.append(control(saved.published ? 'Παίξε' : 'Δοκιμή', () => startGame(saved.code, 'solo'), 'return-button'));
+  card.append(label, actions);
+  return card;
+}
+
+function blankPuzzle(type) {
+  const findings = { code: 'Ο κωδικός βρέθηκε.', sequence: 'Η σειρά επιβεβαιώθηκε.', match: 'Τα στοιχεία αντιστοιχίστηκαν.',
+    morse: 'Το σήμα αποκωδικοποιήθηκε.', lock: 'Η κλειδαριά άνοιξε.', documents: 'Τα έγγραφα ταυτοποιήθηκαν.' };
+  const base = { type, title: types[type], clue: 'Γράψε εδώ τα στοιχεία του γρίφου.',
+    finding: findings[type], options: [], targets: [], answer: '',
+    split: false, partnerClue: '', documents: [] };
+  if (type === 'code') return { ...base, title: 'Κωδικός', answer: '1234' };
+  if (type === 'lock') return { ...base, clue: 'Στο σημείωμα αναγράφεται ο αριθμός 0518.', answer: '0518' };
+  if (type === 'morse') return { ...base, clue: 'Αποκωδικοποίησε τους παλμούς.', answer: '729', split: true,
+    partnerClue: 'Χρησιμοποίησε τον πίνακα Μορς για να βοηθήσεις τον συμπαίκτη σου.' };
+  if (type === 'documents') return { ...base, clue: 'Βρες την εγγραφή που ταιριάζει στο αρχικό έγγραφο.',
+    split: true, partnerClue: 'Διάβασε τα πεδία του αρχικού εγγράφου στον συμπαίκτη σου.',
+    options: ['Ημερομηνία', 'Αριθμός φακέλου', 'Σφραγίδα'], documents: [
+      { title: 'Αρχικό έγγραφο', fields: ['12/04/1982', 'Α-27', 'Κόκκινη'] },
+      { title: 'Εγγραφή Α', fields: ['12/04/1982', 'Β-14', 'Μπλε'] },
+      { title: 'Εγγραφή Β', fields: ['12/04/1982', 'Α-27', 'Κόκκινη'] },
+      { title: 'Εγγραφή Γ', fields: ['17/05/1982', 'Α-27', 'Μπλε'] }
+    ] };
+  const options = ['Πρώτο', 'Δεύτερο', 'Τρίτο'];
+  return { ...base, options, answer: '1,2,3',
+    targets: type === 'match' ? ['Ένα', 'Δύο', 'Τρία'] : [] };
+}
+
+function openEditor(definition, code = '') {
+  draft = structuredClone(definition);
+  draftCode = code;
+  show('editor');
+  const image = $('#builder-editor-image');
+  image.hidden = !art[draft.theme];
+  if (!image.hidden) image.src = art[draft.theme];
+  for (const key of ['title', 'description', 'ending']) {
+    $('#builder-form').elements[key].value = draft[key];
+  }
+  const exact = Boolean(draft.lighthouse || draft.alps);
+  $('#builder-description-field').hidden = exact;
+  $('#builder-ending-field').hidden = exact;
+  $('#builder-generic').hidden = exact;
+  $('#builder-native').hidden = !exact;
+  $('#builder-test').textContent = draft.lighthouse ? 'Δοκιμή με την ομάδα' : 'Δοκιμή';
+  if (exact) renderTemplateFields();
+  else renderPuzzles();
+}
+
+function field(label, value, onInput, multiline = false, max = 80) {
+  const wrapper = element('label', label);
+  const input = element(multiline ? 'textarea' : 'input');
+  input.value = value;
+  input.maxLength = max;
+  input.required = true;
+  if (multiline) input.rows = 3;
+  input.addEventListener('input', () => onInput(input.value));
+  wrapper.append(input);
+  return wrapper;
+}
+
+const mechanisms = {
+  'open-valve': 'Βαλβίδα', 'prime-pump': 'Αντλία', 'start-generator': 'Γεννήτρια',
+  'vent-line': 'Εξαέρωση', 'drain-tank': 'Δεξαμενή', 'close-breaker': 'Διακόπτης'
+};
+
+function templatePanel(title, ...fields) {
+  const panel = element('section', null, 'builder-panel');
+  panel.append(element('h2', title), ...fields);
+  return panel;
+}
+
+function renderTemplateFields() {
+  const host = $('#builder-native');
+  if (draft.lighthouse) {
+    const settings = draft.lighthouse;
+    const signal = field('Τριψήφιος κωδικός Morse (κενό για τυχαίο)', settings.signal,
+      value => { settings.signal = value; }, false, 3);
+    const signalInput = signal.querySelector('input');
+    signalInput.required = false;
+    signalInput.pattern = '[0-9]{3}';
+    signalInput.inputMode = 'numeric';
+    const power = field('Τροφοδοσία (V)', settings.power, value => { settings.power = value; }, false, 4);
+    power.querySelector('input').pattern = '[1-9][0-9]{0,3}';
+    power.querySelector('input').inputMode = 'numeric';
+    const actions = Object.keys(mechanisms);
+    const sequence = orderControls(Object.values(mechanisms),
+      settings.sequence.map(action => actions.indexOf(action) + 1),
+      value => { settings.sequence = value ? value.split(',').map(index => actions[Number(index) - 1]) : []; }, 4);
+    const compass = element('div', null, 'builder-compass');
+    ['Β', 'ΒΑ', 'Α', 'ΝΑ', 'Ν', 'ΝΔ', 'Δ', 'ΒΔ'].forEach((direction, index) => {
+      const label = element('label', direction);
+      const select = element('select');
+      for (let position = 1; position <= 8; position++) select.add(new Option(String(position), String(position)));
+      select.value = settings.positions[index];
+      select.addEventListener('change', () => { settings.positions[index] = Number(select.value); });
+      label.append(select);
+      compass.append(label);
+    });
+    host.replaceChildren(
+      templatePanel('Ασύρματος', signal),
+      templatePanel('Μηχανοστάσιο', power, element('p', 'Επίλεξε τέσσερις μηχανισμούς με τη σειρά.'), sequence),
+      templatePanel('Φυλάκιο', element('p', 'Αντιστοίχισε κάθε κατεύθυνση ανέμου σε μία θέση φάρου.'), compass));
+  } else {
+    const settings = draft.alps;
+    const names = element('div', null, 'builder-compass builder-names');
+    ['Bruce', 'Clara', 'Greta', 'Oliver', 'Vincent', 'Simon', 'Ταυτότητα θύματος',
+      'Πραγματική ταυτότητα', 'Vera'].forEach((role, index) => {
+      names.append(field(role, settings.names[index], value => { settings.names[index] = value; }, false, 40));
+    });
+    const year = field('Έτος γέννησης / κωδικός βαλίτσας', settings.year,
+      value => { settings.year = value; }, false, 4);
+    year.querySelector('input').pattern = '(19|20)[0-9]{2}';
+    year.querySelector('input').inputMode = 'numeric';
+    const bagTag = field('Ετικέτα αποσκευής', settings.bagTag,
+      value => { settings.bagTag = value.toUpperCase(); }, false, 4);
+    bagTag.querySelector('input').pattern = '[A-Z]-[0-9]{2}';
+    host.replaceChildren(
+      templatePanel('Πρόσωπα', element('p', 'Αλλαγές ονομάτων εμφανίζονται στις καταθέσεις και τα τεκμήρια.'), names),
+      templatePanel('Βιβλιάρια και βαλίτσα', year, bagTag,
+        field('Υγεία και φάρμακο του επιβάτη', settings.medical, value => { settings.medical = value; }),
+        field('Υγεία και φάρμακο λανθασμένης εγγραφής', settings.otherMedical,
+          value => { settings.otherMedical = value; })));
+  }
+}
+
+function renderPuzzles() {
+  $('#builder-count').textContent = draft.puzzles.length + ' / 4';
+  $('#builder-add').querySelectorAll('button').forEach(button => { button.disabled = draft.puzzles.length >= 4; });
+  $('#builder-puzzles').replaceChildren(...draft.puzzles.map(puzzleEditor));
+}
+
+function puzzleEditor(puzzle, index) {
+  const card = element('article', null, 'builder-puzzle-editor');
+  const header = element('div', null, 'builder-heading');
+  const actions = element('div', null, 'builder-card-actions');
+  actions.append(control('Δοκιμή γρίφου', () => previewPuzzle(puzzle, card), 'return-button'),
+    control('Αφαίρεση', () => {
+      draft.puzzles.splice(index, 1);
+      renderPuzzles();
+    }));
+  header.append(element('h3', (index + 1) + '. ' + types[puzzle.type]), actions);
+  card.append(header,
+    field('Τίτλος γρίφου', puzzle.title, value => { puzzle.title = value; }),
+    field('Εύρημα μετά τη λύση', puzzle.finding, value => { puzzle.finding = value; }, false, 180),
+    field('Στοιχεία για τον λύτη', puzzle.clue, value => { puzzle.clue = value; }, true, 600),
+    cooperationEditor(puzzle));
+
+  if (['code', 'lock', 'morse'].includes(puzzle.type)) {
+    const label = puzzle.type === 'lock' ? 'Τετραψήφιος κωδικός' : puzzle.type === 'morse'
+      ? 'Ψηφία προς μετάδοση (3–6)' : 'Σωστός κωδικός ή απάντηση';
+    const answer = field(label, puzzle.answer, value => { puzzle.answer = value; }, false,
+      puzzle.type === 'lock' ? 4 : puzzle.type === 'morse' ? 6 : 80);
+    if (puzzle.type !== 'code') {
+      const input = answer.querySelector('input');
+      input.inputMode = 'numeric';
+      input.pattern = puzzle.type === 'lock' ? '[0-9]{4}' : '[0-9]{3,6}';
+    }
+    card.append(answer);
+    return card;
+  }
+  if (puzzle.type === 'documents') {
+    card.append(documentEditor(puzzle));
+    return card;
+  }
+  const solution = element('div', null, 'builder-solution');
+  const options = element('div', null, 'builder-option-fields');
+  const optionField = (key, label) => {
+    const wrapper = field(label, puzzle[key].join('\n'), value => {
+      const next = value.split('\n').map(item => item.trim()).filter(Boolean);
+      if (next.length !== puzzle[key].length) puzzle.answer = '';
+      puzzle[key] = next;
+    }, true, 500);
+    wrapper.querySelector('textarea').addEventListener('change', () => renderSolution(puzzle, solution));
+    return wrapper;
+  };
+  options.append(optionField('options', puzzle.type === 'match' ? 'Αριστερά στοιχεία (ένα ανά γραμμή)' : 'Επιλογές (μία ανά γραμμή)'));
+  if (puzzle.type === 'match') options.append(optionField('targets', 'Δεξιά στοιχεία (ένα ανά γραμμή)'));
+  card.append(options, solution);
+  renderSolution(puzzle, solution);
+  return card;
+}
+
+function cooperationEditor(puzzle) {
+  const panel = element('div', null, 'builder-cooperation');
+  const toggle = element('label', null, 'builder-split-toggle');
+  const checkbox = element('input');
+  checkbox.type = 'checkbox';
+  checkbox.checked = Boolean(puzzle.split);
+  toggle.append(checkbox, 'Συνεργατικός γρίφος');
+  const detail = element('div', null, 'builder-cooperation-detail');
+  const clue = field('Στοιχείο συνεργάτη', puzzle.partnerClue ?? '', value => { puzzle.partnerClue = value; }, true, 600);
+  const input = clue.querySelector('textarea');
+  const automatic = ['morse', 'documents'].includes(puzzle.type);
+  const description = { morse: 'Ο συνεργάτης βλέπει τον πίνακα Μορς.', documents: 'Ο συνεργάτης βλέπει το αρχικό έγγραφο.' };
+  detail.append(element('p', description[puzzle.type] ?? 'Δώσε στους δύο παίκτες διαφορετικά στοιχεία για την ίδια λύση.'), clue);
+  function update() {
+    puzzle.split = checkbox.checked;
+    detail.hidden = !puzzle.split;
+    input.disabled = !puzzle.split;
+    input.required = !automatic && puzzle.split;
+  }
+  checkbox.addEventListener('change', update);
+  update();
+  panel.append(toggle, detail);
+  return panel;
+}
+
+function documentEditor(puzzle) {
+  const panel = element('div', null, 'builder-document-editor');
+  panel.append(element('p', 'Μία μόνο εγγραφή πρέπει να ταιριάζει και στα τρία πεδία του αρχικού εγγράφου.'));
+  const fields = element('div', null, 'builder-document-labels');
+  puzzle.options.forEach((value, i) => fields.append(field('Όνομα πεδίου ' + (i + 1), value, next => {
+    puzzle.options[i] = next;
+  })));
+  panel.append(fields);
+  const cards = element('div', null, 'builder-document-grid');
+  puzzle.documents.forEach((document, i) => {
+    const card = element('section', null, 'builder-document');
+    card.append(element('h4', i === 0 ? 'Αρχικό έγγραφο' : 'Υποψήφια εγγραφή ' + i),
+      field('Τίτλος εγγράφου', document.title, value => { document.title = value; }));
+    document.fields.forEach((value, j) => card.append(field('Πεδίο ' + (j + 1), value, next => {
+      document.fields[j] = next;
+    })));
+    cards.append(card);
+  });
+  panel.append(cards);
+  return panel;
+}
+
+function puzzleError(puzzle) {
+  if (puzzle.type === 'documents') {
+    const reference = JSON.stringify(puzzle.documents[0].fields);
+    if (puzzle.documents.slice(1).filter(doc => JSON.stringify(doc.fields) === reference).length !== 1) {
+      return 'Χρειάζεται ακριβώς μία εγγραφή που να ταιριάζει στο αρχικό έγγραφο.';
+    }
+    if (new Set(puzzle.documents.map(doc => doc.title)).size !== puzzle.documents.length
+        || new Set(puzzle.options).size !== puzzle.options.length) {
+      return 'Χρησιμοποίησε διαφορετικούς τίτλους εγγράφων και ονόματα πεδίων.';
+    }
+  }
+  if (puzzle.type === 'sequence' && puzzle.answer.split(',').filter(Boolean).length < 2) {
+    return 'Επίλεξε τουλάχιστον δύο ενέργειες στη σωστή σειρά.';
+  }
+  if (puzzle.type === 'match' && (puzzle.options.length !== puzzle.targets.length
+      || puzzle.answer.split(',').length !== puzzle.options.length || puzzle.answer.split(',').includes('0')
+      || new Set(puzzle.answer.split(',')).size !== puzzle.options.length || !puzzle.answer)) {
+    return 'Συμπλήρωσε μία διαφορετική αντιστοίχιση για κάθε στοιχείο.';
+  }
+  return '';
+}
+
+function orderControls(options, current, onChange, limit) {
+  const wrapper = element('div', null, 'builder-order');
+  const buttons = element('div', null, 'builder-order-buttons');
+  const preview = element('p', null, 'builder-order-value');
+  let chosen = [...current];
+  function update() {
+    preview.textContent = chosen.length ? chosen.map(index => options[index - 1]).join(' → ') : 'Επίλεξε τη σειρά';
+    Array.from(buttons.children).forEach((button, index) => {
+      button.disabled = chosen.includes(index + 1) || chosen.length >= limit;
+      button.setAttribute('aria-pressed', String(chosen.includes(index + 1)));
+    });
+    onChange(chosen.join(','));
+  }
+  buttons.append(...options.map((name, index) => control(name, () => {
+    chosen.push(index + 1);
+    update();
+  })));
+  wrapper.append(buttons, preview, control('Καθαρισμός', () => {
+    chosen = [];
+    update();
+  }));
+  update();
+  return wrapper;
+}
+
+function matchControls(options, targets, current, onChange) {
+  const wrapper = element('div', null, 'builder-match');
+  const values = options.map((_, index) => current[index] || 0);
+  options.forEach((name, index) => {
+    const label = element('label', name);
+    const select = element('select');
+    select.append(new Option('Επιλογή', '0'), ...targets.map((target, i) => new Option(target, String(i + 1))));
+    select.value = String(values[index]);
+    select.addEventListener('change', () => {
+      values[index] = Number(select.value);
+      onChange(values.join(','));
+    });
+    label.append(select);
+    wrapper.append(label);
+  });
+  return wrapper;
+}
+
+function renderSolution(puzzle, host) {
+  const current = puzzle.answer.split(',').filter(Boolean).map(Number);
+  host.replaceChildren(element('h4', 'Σωστή λύση'));
+  if (puzzle.type === 'sequence') {
+    host.append(orderControls(puzzle.options, current, value => { puzzle.answer = value; }, puzzle.options.length));
+  } else {
+    host.append(matchControls(puzzle.options, puzzle.targets, current, value => { puzzle.answer = value; }));
+  }
+}
+
+async function saveDraft() {
+  if (!$('#builder-form').reportValidity()) return false;
+  if (!draft.lighthouse && !draft.alps && (draft.puzzles.length < 2 || draft.puzzles.length > 4)) {
+    status.textContent = 'Χρειάζονται 2–4 γρίφοι.';
+    return false;
+  }
+  if (draft.lighthouse && (draft.lighthouse.sequence.length !== 4
+      || new Set(draft.lighthouse.positions).size !== 8
+      || (draft.lighthouse.signal && new Set(draft.lighthouse.signal).size !== 3))) {
+    status.textContent = 'Χρειάζονται τέσσερις διαφορετικοί μηχανισμοί, μοναδικές θέσεις και τρία διαφορετικά ψηφία.';
+    return false;
+  }
+  for (const puzzle of draft.puzzles) {
+    const error = puzzleError(puzzle);
+    if (error) {
+      status.textContent = puzzle.title + ': ' + error;
+      status.scrollIntoView({ block: 'center' });
+      return false;
+    }
+  }
+  for (const key of ['title', 'description', 'ending']) draft[key] = $('#builder-form').elements[key].value.trim();
+  const result = await request('/api/builder', {
+    action: draftCode ? 'save' : 'create', ...(draftCode && { code: draftCode }), definition: JSON.stringify(draft)
+  });
+  if (result.status !== 200) throw new Error(errorMessage(result.status));
+  draftCode = result.data.code;
+  status.textContent = 'Το προσχέδιο αποθηκεύτηκε.';
+  return true;
+}
+
+async function editorAction(action) {
+  if (submitting) return;
+  submitting = true;
+  try {
+    if (action === 'publish' && !confirm('Μετά τη δημοσίευση οι γρίφοι κλειδώνουν. Συνέχεια;')) return;
+    if (!await saveDraft()) return;
+    if (action === 'test') {
+      await startGame(draftCode, 'solo');
+    } else if (action === 'publish') {
+      const result = await request('/api/builder', { action: 'publish', code: draftCode });
+      if (result.status !== 200) throw new Error(errorMessage(result.status));
+      await loadLibrary('✓ Η αποστολή δημοσιεύτηκε. Κωδικός: ' + draftCode);
+    } else {
+      await loadLibrary('✓ Η αποστολή αποθηκεύτηκε επιτυχώς.');
+    }
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    submitting = false;
+  }
+}
+
+async function startGame(code, chosenMode) {
+  if (gameRequest) return;
+  gameRequest = true;
+  try {
+    const result = await request('/api/custom-mission', { action: 'start', code, mode: chosenMode });
+    if (result.status !== 200) throw new Error(errorMessage(result.status));
+    if (result.data.url) {
+      location.assign(result.data.url);
+      return;
+    }
+    mode = chosenMode;
+    active = -1;
+    game = undefined;
+    show('game');
+    $('#builder-challenge').hidden = true;
+    applyGame(result.data);
+    $('#builder-game-title').focus({ preventScroll: true });
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    gameRequest = false;
+  }
+}
+
+function applyGame(next) {
+  const previous = game;
+  const changed = !game || JSON.stringify(game.puzzles) !== JSON.stringify(next.puzzles)
+    || JSON.stringify(game.solved) !== JSON.stringify(next.solved) || game.durationSeconds !== next.durationSeconds;
+  game = next;
+  if (!changed) return;
+  $('#builder-scene').className = 'builder-scene theme-' + game.theme;
+  $('#builder-game-title').textContent = game.title;
+  $('#builder-game-description').textContent = game.description;
+  $('#builder-game-count').textContent = game.solved.length + ' / ' + game.puzzles.length;
+  $('#builder-progress').max = game.puzzles.length;
+  $('#builder-progress').value = game.solved.length;
+  $('#builder-game-puzzles').replaceChildren(...game.puzzles.map((puzzle, index) => {
+    const button = control(puzzle.title, () => openPuzzle(index), 'builder-game-card');
+    const responsibility = { all: '', solve: ' · Λύνεις', clue: ' · Έχεις στοιχείο', observe: ' · Συμπαίκτες' };
+    const category = puzzle.title === types[puzzle.type] ? '' : types[puzzle.type];
+    const detail = [category, responsibility[puzzle.role].replace(/^ · /, '')].filter(Boolean).join(' · ');
+    if (game.solved.includes(index)) button.append(element('small', '✓ Ολοκληρώθηκε'));
+    else if (detail) button.append(element('small', detail));
+    button.classList.toggle('solved', game.solved.includes(index));
+    button.disabled = game.solved.includes(index);
+    return button;
+  }));
+  const findings = game.puzzles.filter(puzzle => puzzle.finding);
+  $('#builder-journal-empty').hidden = findings.length > 0;
+  $('#builder-findings').replaceChildren(...findings.map(puzzle => element('li', puzzle.finding)));
+  if (active >= 0 && game.solved.includes(active)) {
+    active = -1;
+    $('#builder-challenge').hidden = true;
+  } else if (active >= 0 && JSON.stringify(previous?.puzzles[active]) !== JSON.stringify(game.puzzles[active])) {
+    openPuzzle(active);
+  }
+  const complete = game.durationSeconds != null;
+  $('#builder-finished').hidden = !complete;
+  if (complete) {
+    $('#builder-game-puzzles').hidden = true;
+    $('#builder-challenge').hidden = true;
+    $('#builder-ending').textContent = game.ending;
+    const seconds = game.durationSeconds;
+    $('#builder-time').textContent = 'Χρόνος ολοκλήρωσης: ' + Math.floor(seconds / 60) + '′ ' + seconds % 60 + '″';
+    $('#builder-finished').scrollIntoView({ block: 'nearest' });
+  } else {
+    $('#builder-game-puzzles').hidden = false;
+  }
+}
+
+function canSubmit(puzzle) {
+  return puzzle.role === 'all' || puzzle.role === 'solve';
+}
+
+function lockControls(onChange) {
+  const lock = element('div', null, 'builder-lock');
+  const values = ['0', '0', '0', '0'];
+  values.forEach((value, index) => {
+    const wheel = element('div', null, 'builder-wheel');
+    const input = element('input');
+    input.value = value;
+    input.inputMode = 'numeric';
+    input.maxLength = 1;
+    input.setAttribute('aria-label', 'Ψηφίο ' + (index + 1));
+    input.pattern = '[0-9]';
+    function update(next) {
+      values[index] = next;
+      input.value = next;
+      onChange(values.join(''));
+    }
+    function rotate(delta) {
+      update(String((Number(values[index]) + delta + 10) % 10));
+    }
+    input.addEventListener('input', () => update(input.value.replace(/[^0-9]/g, '').slice(-1)));
+    input.addEventListener('keydown', event => {
+      if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+        event.preventDefault();
+        rotate(event.key === 'ArrowUp' ? 1 : -1);
+      }
+    });
+    for (const [label, delta] of [['Αύξηση', 1], ['Μείωση', -1]]) {
+      const button = control(delta > 0 ? '▴' : '▾', () => rotate(delta));
+      button.setAttribute('aria-label', label + ' ψηφίου ' + (index + 1));
+      wheel.append(button);
+      if (delta > 0) wheel.append(input);
+    }
+    lock.append(wheel);
+  });
+  onChange(values.join(''));
+  return lock;
+}
+
+function documentCard(document, labels, choose) {
+  const card = element('article', null, 'builder-document');
+  card.append(element('h4', document.title));
+  document.fields.forEach((value, i) => {
+    const content = element('span', null, 'builder-document-field');
+    content.append(element('small', labels[i]), element('span', value));
+    if (choose) {
+      const button = control(null, () => choose(card, button, i));
+      button.setAttribute('aria-pressed', 'false');
+      button.append(content);
+      card.append(button);
+    } else {
+      card.append(content);
+    }
+  });
+  return card;
+}
+
+function documentControls(puzzle, onChange) {
+  const grid = element('div', null, 'builder-document-grid');
+  let selected = -1;
+  const fields = new Set();
+  puzzle.documents.forEach((document, index) => {
+    const card = documentCard(document, puzzle.options, (activeCard, button, fieldIndex) => {
+      if (selected !== index) {
+        grid.querySelectorAll('button').forEach(button => button.setAttribute('aria-pressed', 'false'));
+        grid.querySelectorAll('article').forEach(record => record.classList.remove('selected'));
+        fields.clear();
+        selected = index;
+      }
+      activeCard.classList.add('selected');
+      if (fields.has(fieldIndex)) fields.delete(fieldIndex);
+      else fields.add(fieldIndex);
+      button.setAttribute('aria-pressed', String(fields.has(fieldIndex)));
+      onChange(fields.size === 3 ? (index + 1) + ':1,2,3' : '');
+    });
+    grid.append(card);
+  });
+  return grid;
+}
+
+function renderPuzzle(puzzle, clues, host) {
+  clues.replaceChildren();
+  host.replaceChildren();
+  if (puzzle.role !== 'all') {
+    const role = puzzle.role === 'solve' ? 'Εσύ υποβάλλεις τη λύση.' : puzzle.role === 'clue'
+      ? 'Εσύ έχεις το στοιχείο του συνεργάτη.' : 'Οι συμπαίκτες σου εξετάζουν αυτόν τον γρίφο.';
+    clues.append(element('p', role, 'builder-role'),
+      element('p', 'Λύτης: ' + puzzle.solver + ' · Συνεργάτης: ' + puzzle.partner, 'builder-muted'));
+  }
+  if (puzzle.clue) clues.append(element('p', puzzle.clue));
+  if (puzzle.partnerClue) clues.append(element('p', puzzle.partnerClue, 'builder-partner-clue'));
+  if (puzzle.signal) clues.append(element('p', puzzle.signal, 'builder-morse-signal'));
+  if (puzzle.morseKey.length) {
+    const key = element('dl', null, 'builder-morse-key');
+    puzzle.morseKey.forEach((code, index) => {
+      const pair = element('div');
+      pair.append(element('dt', String(index)), element('dd', code));
+      key.append(pair);
+    });
+    clues.append(key);
+  }
+  if (puzzle.reference) {
+    const reference = documentCard(puzzle.reference, puzzle.options);
+    reference.classList.add('builder-reference');
+    if (puzzle.reference.title !== 'Αρχικό έγγραφο') {
+      reference.querySelector('h4').textContent = 'Αρχικό έγγραφο · ' + puzzle.reference.title;
+    }
+    clues.append(reference);
+  }
+  if (!canSubmit(puzzle)) return;
+  if (puzzle.type === 'code' || puzzle.type === 'morse') {
+    const input = field('Απάντηση', '', () => {}, false, puzzle.type === 'morse' ? 6 : 80);
+    const answer = input.querySelector('input');
+    answer.name = 'answer';
+    if (puzzle.type === 'morse') {
+      answer.inputMode = 'numeric';
+      answer.pattern = '[0-9]{3,6}';
+    }
+    host.append(input);
+    return;
+  }
+  const answer = element('input');
+  answer.type = 'hidden';
+  answer.name = 'answer';
+  const update = value => { answer.value = value; };
+  host.append(answer);
+  if (puzzle.type === 'lock') host.append(lockControls(update));
+  if (puzzle.type === 'documents') {
+    host.append(element('p', 'Επίλεξε τα τρία πεδία που ταιριάζουν σε μία εγγραφή.'), documentControls(puzzle, update));
+  }
+  if (puzzle.type === 'sequence') host.append(orderControls(puzzle.options, [], update, puzzle.count));
+  if (puzzle.type === 'match') host.append(matchControls(puzzle.options, puzzle.targets, [], update));
+}
+
+function submittedAnswer(form, puzzle, feedback) {
+  const answer = new FormData(form).get('answer') || '';
+  if (!answer || (puzzle.type === 'match' && answer.split(',').includes('0'))
+      || (puzzle.type === 'lock' && !/^[0-9]{4}$/.test(answer))) {
+    feedback.textContent = 'Συμπλήρωσε την απάντηση.';
+    return null;
+  }
+  return answer;
+}
+
+async function previewPuzzle(puzzle, card) {
+  if (previewLoading || !Array.from(card.querySelectorAll('input,textarea,select')).every(field => field.reportValidity())) return;
+  const error = puzzleError(puzzle);
+  if (error) {
+    status.textContent = error;
+    status.scrollIntoView({ block: 'center' });
+    return;
+  }
+  previewLoading = true;
+  try {
+    const definition = structuredClone(puzzle);
+    const result = await request('/api/builder', { action: 'preview', puzzle: JSON.stringify(definition) });
+    if (result.status !== 200) throw new Error(errorMessage(result.status));
+    previewDefinition = definition;
+    $('#builder-preview-title').textContent = result.data.puzzle.title;
+    $('#builder-preview-feedback').textContent = '';
+    renderPuzzle(result.data.puzzle, $('#builder-preview-clues'), $('#builder-preview-answer'));
+    $('#builder-preview').classList.toggle('document-preview', puzzle.type === 'documents');
+    $('#builder-preview').showModal();
+    $('#builder-preview').scrollTop = 0;
+  } catch (failure) {
+    status.textContent = failure.message;
+    status.scrollIntoView({ block: 'center' });
+  } finally {
+    previewLoading = false;
+  }
+}
+
+function openPuzzle(index) {
+  if (game.solved.includes(index)) return;
+  active = index;
+  const puzzle = game.puzzles[index];
+  $('#builder-challenge-title').textContent = puzzle.title;
+  $('#builder-answer-status').textContent = '';
+  renderPuzzle(puzzle, $('#builder-clue'), $('#builder-answer'));
+  $('#builder-answer-form').hidden = !canSubmit(puzzle);
+  $('#builder-challenge').hidden = false;
+  $('#builder-answer').querySelector('input:not([type="hidden"]),button,select')?.focus();
+}
+
+async function playRequest(action, fields = {}) {
+  if (!game) return;
+  if (gameRequest) {
+    if (action === 'submit') pendingSubmission = fields;
+    return;
+  }
+  gameRequest = true;
+  try {
+    const result = await request('/api/custom-mission', { action, code: game.code, mode, ...fields });
+    if ($('#builder-game').hidden) return;
+    if ([200, 422, 429].includes(result.status) || (result.status === 403 && result.data.puzzles)) {
+      status.textContent = '';
+      applyGame(result.data);
+      if (action === 'submit') $('#builder-answer-status').textContent =
+        result.status === 422 ? 'Δοκίμασε ξανά.' : result.status === 429 ? 'Περίμενε λίγο πριν δοκιμάσεις ξανά.'
+          : result.status === 403 ? 'Η λύση υποβάλλεται από τον λύτη.' : '';
+    } else {
+      status.textContent = errorMessage(result.status);
+      if (result.status === 404 || result.status === 403) {
+        game = undefined;
+        $('#builder-challenge').hidden = true;
+        $('#builder-game-puzzles').hidden = true;
+      }
+    }
+  } catch {
+    status.textContent = 'Η σύνδεση διακόπηκε. Δοκίμασε ξανά.';
+  } finally {
+    gameRequest = false;
+    const queued = pendingSubmission;
+    pendingSubmission = undefined;
+    if (queued && game && !$('#builder-game').hidden) void playRequest('submit', queued);
+  }
+}
+
+document.querySelectorAll('[data-template]').forEach(button => button.addEventListener('click', () => {
+  const theme = button.dataset.template;
+  const definition = templates.find(item => item.theme === theme) ?? {
+    theme: 'blank', title: '', description: '', ending: 'Η αποστολή ολοκληρώθηκε!',
+    puzzles: [blankPuzzle('code'), blankPuzzle('sequence')]
+  };
+  openEditor(definition);
+}));
+document.querySelectorAll('[data-add]').forEach(button => button.addEventListener('click', () => {
+  if (draft.puzzles.length >= 4) return;
+  draft.puzzles.push(blankPuzzle(button.dataset.add));
+  renderPuzzles();
+  $('#builder-puzzles').lastElementChild.scrollIntoView({ block: 'start' });
+}));
+$('#builder-home').addEventListener('click', () => loadLibrary());
+$('#builder-form').addEventListener('submit', event => { event.preventDefault(); void editorAction('save'); });
+$('#builder-test').addEventListener('click', () => editorAction('test'));
+$('#builder-publish').addEventListener('click', () => editorAction('publish'));
+$('#builder-join').addEventListener('submit', event => {
+  event.preventDefault();
+  const form = new FormData(event.currentTarget);
+  void startGame(String(form.get('code')).trim().toUpperCase(), form.get('mode'));
+});
+$('#builder-answer-form').addEventListener('submit', event => {
+  event.preventDefault();
+  if (active < 0 || !game || !canSubmit(game.puzzles[active])) return;
+  const answer = submittedAnswer(event.currentTarget, game.puzzles[active], $('#builder-answer-status'));
+  if (answer !== null) void playRequest('submit', { puzzle: active, answer });
+});
+$('#builder-preview-close').addEventListener('click', () => $('#builder-preview').close());
+$('#builder-preview').addEventListener('close', () => { previewDefinition = undefined; });
+$('#builder-preview-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!previewDefinition) return;
+  const definition = previewDefinition;
+  const feedback = $('#builder-preview-feedback');
+  const answer = submittedAnswer(event.currentTarget, definition, feedback);
+  if (answer === null || previewLoading) return;
+  previewLoading = true;
+  $('#builder-preview-submit').disabled = true;
+  try {
+    const result = await request('/api/builder', { action: 'preview', puzzle: JSON.stringify(definition), answer });
+    if (result.status !== 200) throw new Error(errorMessage(result.status));
+    if (previewDefinition === definition) feedback.textContent = result.data.correct
+      ? '✓ Σωστά! ' + result.data.puzzle.finding : 'Δοκίμασε ξανά.';
+  } catch (error) {
+    if (previewDefinition === definition) feedback.textContent = error.message;
+  } finally {
+    previewLoading = false;
+    $('#builder-preview-submit').disabled = false;
+  }
+});
+setInterval(() => {
+  if (game && game.durationSeconds == null && !$('#builder-game').hidden && !document.hidden) {
+    void playRequest('poll');
+  }
+}, 1100);
+void loadLibrary();

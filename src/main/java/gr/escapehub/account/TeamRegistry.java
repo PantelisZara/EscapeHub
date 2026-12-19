@@ -3,7 +3,9 @@ package gr.escapehub.account;
 import java.io.IOException;
 import java.security.SecureRandom;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Optional;
 
 public final class TeamRegistry {
@@ -79,6 +81,23 @@ public final class TeamRegistry {
             }
         } catch (SQLException failure) {
             throw new IOException("Teams could not be read", failure);
+        }
+    }
+
+    public List<String> members(String code) throws IOException {
+        try (var connection = accounts.open();
+             var select = connection.prepareStatement(
+                     "SELECT username FROM team_members WHERE team_code = ? ORDER BY username COLLATE NOCASE")) {
+            select.setString(1, code);
+            var members = new ArrayList<String>();
+            try (var rows = select.executeQuery()) {
+                while (rows.next()) {
+                    members.add(rows.getString(1));
+                }
+            }
+            return List.copyOf(members);
+        } catch (SQLException failure) {
+            throw new IOException("Team members unavailable", failure);
         }
     }
 

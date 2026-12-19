@@ -102,6 +102,368 @@ class DemoServerTest {
                 + ",\"power\":" + (solved ? "240" : "null"));
     }
 
+    @ParameterizedTest
+    @CsvSource({"1", "2", "3", "4"})
+    void builderCreatesPlayableSharedMissionsAndRestoresCompletion(int players) throws Exception {
+        String builder = "/api/builder";
+        String play = "/api/custom-mission";
+        assertThat(get(player, builder).statusCode()).isEqualTo(401);
+        assertThat(get(player, "/builder").statusCode()).isEqualTo(303);
+        signIn(player, "Maker");
+        var library = JsonParser.parseString(get(player, builder).body()).getAsJsonObject();
+        assertThat(library.getAsJsonArray("templates").size()).isEqualTo(2);
+        var definition = JsonParser.parseString("""
+                {"theme":"blank","title":"Our train","description":"Find the file","ending":"Ο φάκελος βρέθηκε",
+                 "puzzles":[
+                   {"type":"match","title":"Passengers","clue":"Match the seats","finding":"Seats found",
+                    "options":["Alex","Clara","Simon"],"targets":["A","B","C"],"answer":"3,1,2"},
+                   {"type":"code","title":"Case","clue":"Find the code","finding":"Case open",
+                    "options":[],"targets":[],"answer":"3146"},
+                   {"type":"sequence","title":"Archive","clue":"Order the steps","finding":"Archive found",
+                    "options":["A","B","C"],"targets":[],"answer":"3,2,1"}]}
+                """).getAsJsonObject();
+        String data = URLEncoder.encode(definition.toString(), StandardCharsets.UTF_8);
+        assertThat(post(player, builder, "action=create&definition=%7B%7D").statusCode()).isEqualTo(422);
+        var created = post(player, builder, "action=create&definition=" + data);
+        assertThat(created.statusCode()).isEqualTo(200);
+        String code = JsonParser.parseString(created.body()).getAsJsonObject().get("code").getAsString();
+        String solo = "&code=" + code + "&mode=solo";
+        var preview = post(player, play, "action=start" + solo);
+        assertThat(preview.statusCode()).isEqualTo(200);
+        assertThat(preview.body()).contains("Alex", "Our train").doesNotContain("\"answer\"", "Ο φάκελος βρέθηκε");
+        assertThat(post(player, play, "action=submit" + solo + "&puzzle=1&answer=3146").statusCode()).isEqualTo(200);
+        try (HttpClient second = newPlayer(); HttpClient third = newPlayer(); HttpClient fourth = newPlayer();
+             HttpClient outsider = newPlayer()) {
+            signIn(outsider, "Outsider");
+            assertThat(get(outsider, builder).body()).doesNotContain(code);
+            assertThat(post(outsider, play, "action=start" + solo).statusCode()).isEqualTo(404);
+            assertThat(post(outsider, builder, "action=save&code=" + code + "&definition=" + data).statusCode())
+                    .isEqualTo(409);
+            assertThat(post(outsider, builder, "action=delete&code=" + code).statusCode()).isEqualTo(404);
+            assertThat(post(player, builder, "action=publish&code=" + code).statusCode()).isEqualTo(200);
+            assertThat(post(player, builder, "action=save&code=" + code + "&definition=" + data).statusCode())
+                    .isEqualTo(409);
+            var team = List.of(player, second, third, fourth).subList(0, players);
+            if (players > 1) {
+                assertThat(post(player, "/teams", "name=Builder").statusCode()).isEqualTo(303);
+                String invite = inviteCode(player);
+                for (int i = 1; i < players; i++) {
+                    signIn(team.get(i), "Partner" + i);
+                    assertThat(post(team.get(i), "/teams", "code=" + invite).statusCode()).isEqualTo(303);
+                }
+            }
+            String run = "&code=" + code + "&mode=" + (players == 1 ? "solo" : "team");
+            var partner = team.getLast();
+            if (players > 1) {
+                assertThat(post(partner, play, "action=start" + run).statusCode()).isEqualTo(409);
+                assertThat(post(outsider, play, "action=start" + run).statusCode()).isEqualTo(403);
+            }
+            var started = post(player, play, "action=start" + run);
+            assertThat(started.statusCode()).isEqualTo(200);
+            assertThat(started.body()).contains("\"solved\":[]");
+            assertThat(post(partner, play, "action=start" + run).statusCode()).isEqualTo(200);
+            assertThat(post(outsider, play, "action=start" + solo).body()).contains("\"solved\":[]");
+            assertThat(post(player, play, "action=submit" + run + "&puzzle=0&answer=1,2,3").statusCode()).isEqualTo(422);
+            assertThat(post(partner, play, "action=submit" + run + "&puzzle=0&answer=3,1,2").statusCode()).isEqualTo(429);
+
+            var codeAttempt = player.sendAsync(formRequest(play, "action=submit" + run + "&puzzle=1&answer=3146"),
+                    HttpResponse.BodyHandlers.ofString());
+            var sequenceAttempt = partner.sendAsync(formRequest(play, "action=submit" + run + "&puzzle=2&answer=3,2,1"),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(codeAttempt.get().statusCode()).isEqualTo(200);
+            assertThat(sequenceAttempt.get().statusCode()).isEqualTo(200);
+            for (var member : team) {
+                var state = JsonParser.parseString(post(member, play, "action=poll" + run).body()).getAsJsonObject();
+                assertThat(state.getAsJsonArray("solved").size()).isEqualTo(2);
+                assertThat(state.has("durationSeconds")).isFalse();
+            }
+
+            Thread.sleep(2100);
+            String finish = "action=submit" + run + "&puzzle=0&answer=3,1,2";
+            var first = player.sendAsync(formRequest(play, finish), HttpResponse.BodyHandlers.ofString());
+            var last = partner.sendAsync(formRequest(play, finish), HttpResponse.BodyHandlers.ofString());
+            assertThat(first.get().statusCode()).isEqualTo(200);
+            assertThat(last.get().statusCode()).isEqualTo(200);
+            var finished = JsonParser.parseString(first.get().body()).getAsJsonObject();
+            assertThat(finished.getAsJsonArray("solved").size()).isEqualTo(3);
+            assertThat(finished.get("durationSeconds").getAsLong()).isGreaterThanOrEqualTo(2);
+            assertThat(JsonParser.parseString(last.get().body())).isEqualTo(finished);
+            server.close();
+            server = new DemoServer(0, temporaryDirectory.resolve("escapehub.db"));
+            server.start();
+            signIn(player, "Maker");
+            for (int i = 1; i < players; i++) {
+                signIn(team.get(i), "Partner" + i);
+            }
+            for (var member : team) {
+                assertThat(JsonParser.parseString(post(member, play, "action=start" + run).body())).isEqualTo(finished);
+            }
+            assertThat(post(player, builder, "action=delete&code=" + code).statusCode()).isEqualTo(200);
+            assertThat(post(player, play, "action=poll" + run).statusCode()).isEqualTo(404);
+        }
+    }
+
+    private static JsonObject expandedMission() {
+        return JsonParser.parseString("""
+                {"theme":"blank","title":"Our case","description":"Investigate","ending":"Solved",
+                 "puzzles":[
+                   {"type":"morse","title":"Signals","clue":"Read the pulses","finding":"Radio found",
+                    "options":[],"targets":[],"answer":"729","split":true,"partnerClue":"Use the key"},
+                   {"type":"lock","title":"Case","clue":"Unlock the case","finding":"Case open",
+                    "options":[],"targets":[],"answer":"0518","split":true,"partnerClue":"Private clue 0518"},
+                   {"type":"documents","title":"Records","clue":"Compare records","finding":"Match found",
+                    "options":["Date","Number","Seal"],"targets":[],"split":true,"documents":[
+                      {"title":"Reference","fields":["1982","A27","Red"]},
+                      {"title":"Record A","fields":["1982","B14","Blue"]},
+                      {"title":"Record B","fields":["1982","A27","Red"]},
+                      {"title":"Record C","fields":["1983","A27","Blue"]}]},
+                   {"type":"code","title":"Final code","clue":"Find the code","finding":"Code found",
+                    "options":[],"targets":[],"answer":"open","split":true,"partnerClue":"Say open"}]}
+                """).getAsJsonObject();
+    }
+
+    @Test
+    void individualPuzzlePreviewValidatesUnsavedDataWithoutWritingProgress() throws Exception {
+        signIn(player, "Maker");
+        var puzzles = expandedMission().getAsJsonArray("puzzles");
+        var answers = List.of("729", "0518", "2:1,2,3", "open");
+        for (int i = 0; i < puzzles.size(); i++) {
+            String request = "action=preview&puzzle=" + URLEncoder.encode(puzzles.get(i).toString(), StandardCharsets.UTF_8);
+            var preview = post(player, "/api/builder", request);
+            assertThat(preview.statusCode()).isEqualTo(200);
+            assertThat(preview.body()).contains("\"correct\":false").doesNotContain("\"answer\"");
+            assertThat(post(player, "/api/builder", request + "&answer=wrong").body()).contains("\"correct\":false");
+            assertThat(post(player, "/api/builder", request + "&answer=" + answers.get(i)).body())
+                    .contains("\"correct\":true", puzzles.get(i).getAsJsonObject().get("finding").getAsString());
+        }
+        var lock = puzzles.get(1).getAsJsonObject();
+        lock.addProperty("answer", "518");
+        var documents = puzzles.get(2).getAsJsonObject();
+        documents.getAsJsonArray("documents").get(1).getAsJsonObject().add("fields",
+                documents.getAsJsonArray("documents").get(0).getAsJsonObject().get("fields").deepCopy());
+        for (var invalid : List.of(lock, documents)) {
+            assertThat(post(player, "/api/builder", "action=preview&puzzle="
+                    + URLEncoder.encode(invalid.toString(), StandardCharsets.UTF_8)).statusCode()).isEqualTo(422);
+        }
+        assertThat(JsonParser.parseString(get(player, "/api/builder").body()).getAsJsonObject()
+                .getAsJsonArray("missions").isEmpty()).isTrue();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"1", "2", "3", "4"})
+    void builderDistributesCluesAndValidatesEachSolver(int players) throws Exception {
+        signIn(player, "Maker");
+        String code = saveTemplate(expandedMission());
+        String run = "&code=" + code + "&mode=" + (players == 1 ? "solo" : "team");
+        String play = "/api/custom-mission";
+        try (HttpClient second = newPlayer(); HttpClient third = newPlayer(); HttpClient fourth = newPlayer();
+             HttpClient outsider = newPlayer()) {
+            var team = List.of(player, second, third, fourth).subList(0, players);
+            if (players > 1) {
+                assertThat(post(player, "/teams", "name=Case").statusCode()).isEqualTo(303);
+                String invite = inviteCode(player);
+                for (int i = 1; i < players; i++) {
+                    signIn(team.get(i), "Partner" + i);
+                    assertThat(post(team.get(i), "/teams", "code=" + invite).statusCode()).isEqualTo(303);
+                }
+            }
+            signIn(outsider, "Outsider");
+            assertThat(post(outsider, play, "action=start&code=" + code + "&mode=solo").statusCode()).isEqualTo(404);
+            assertThat(post(player, play, "action=start" + run).statusCode()).isEqualTo(200);
+            for (int i = 0; i < players; i++) {
+                var response = post(team.get(i), play, "action=start" + run);
+                assertThat(response.statusCode()).isEqualTo(200);
+                assertThat(response.body()).doesNotContain("\"answer\"", "Radio found", "Match found");
+                var puzzles = JsonParser.parseString(response.body()).getAsJsonObject().getAsJsonArray("puzzles");
+                for (int j = 0; j < puzzles.size(); j++) {
+                    var puzzle = puzzles.get(j).getAsJsonObject();
+                    boolean solver = players == 1 || i == j % players;
+                    boolean helper = players == 1 || i == (j % players + players / 2) % players;
+                    assertThat(puzzle.get("role").getAsString()).isEqualTo(players == 1 ? "all"
+                            : solver ? "solve" : helper ? "clue" : "observe");
+                    assertThat(puzzle.get("clue").getAsString().isBlank()).isEqualTo(!solver);
+                    if (j == 0) {
+                        assertThat(puzzle.get("signal").getAsString().isBlank()).isEqualTo(!solver);
+                        assertThat(puzzle.getAsJsonArray("morseKey").size()).isEqualTo(helper ? 10 : 0);
+                    } else if (j == 1) {
+                        assertThat(puzzle.get("partnerClue").getAsString()).isEqualTo(helper ? "Private clue 0518" : "");
+                    } else if (j == 2) {
+                        assertThat(puzzle.has("reference")).isEqualTo(helper);
+                        assertThat(puzzle.getAsJsonArray("documents").size()).isEqualTo(solver ? 3 : 0);
+                    }
+                }
+            }
+            var answers = List.of("729", "0518", "2:1,2,3", "open");
+            for (int i = 0; i < answers.size(); i++) {
+                String submit = "action=submit" + run + "&puzzle=" + i + "&answer=" + answers.get(i);
+                if (players > 1) {
+                    assertThat(post(team.get((i + 1) % players), play, submit).statusCode()).isEqualTo(403);
+                }
+                assertThat(post(team.get(i % players), play, submit).statusCode()).isEqualTo(200);
+            }
+            for (var member : team) {
+                var response = post(member, play, "action=poll" + run);
+                var state = JsonParser.parseString(response.body()).getAsJsonObject();
+                assertThat(state.getAsJsonArray("solved").size()).isEqualTo(4);
+                assertThat(state.has("durationSeconds")).isTrue();
+                assertThat(response.body()).contains("Radio found", "Case open", "Match found", "Code found");
+            }
+            server.close();
+            server = new DemoServer(0, temporaryDirectory.resolve("escapehub.db"));
+            server.start();
+            for (int i = 0; i < players; i++) {
+                signIn(team.get(i), i == 0 ? "Maker" : "Partner" + i);
+                assertThat(post(team.get(i), play, "action=start" + run).body()).contains("Match found", "durationSeconds");
+            }
+        }
+    }
+
+    private JsonObject template(int index) throws Exception {
+        return JsonParser.parseString(get(player, "/api/builder").body()).getAsJsonObject()
+                .getAsJsonArray("templates").get(index).getAsJsonObject();
+    }
+
+    private String saveTemplate(JsonObject definition) throws Exception {
+        var created = post(player, "/api/builder", "action=create&definition="
+                + URLEncoder.encode(definition.toString(), StandardCharsets.UTF_8));
+        assertThat(created.statusCode()).isEqualTo(200);
+        return JsonParser.parseString(created.body()).getAsJsonObject().get("code").getAsString();
+    }
+
+    @Test
+    void fullLighthouseTemplateUsesTheOriginalRoomAndEditedPuzzleData() throws Exception {
+        signIn(player, "Maker");
+        var definition = template(0);
+        var settings = definition.getAsJsonObject("lighthouse");
+        settings.addProperty("signal", "581");
+        settings.addProperty("power", "315");
+        settings.add("sequence", JsonParser.parseString("""
+                ["vent-line","prime-pump","drain-tank","close-breaker"]
+                """));
+        settings.add("positions", JsonParser.parseString("[1,2,3,4,5,6,7,8]"));
+        String code = saveTemplate(definition);
+        String query = "?mission=" + code;
+        try (HttpClient partner = newPlayer(); HttpClient stranger = newPlayer()) {
+            signIn(partner, "Partner");
+            signIn(stranger, "Stranger");
+            assertThat(get(stranger, "/play" + query).statusCode()).isEqualTo(404);
+            assertThat(post(player, "/teams", "name=Builder").statusCode()).isEqualTo(303);
+            assertThat(post(partner, "/teams", "code=" + inviteCode(player)).statusCode()).isEqualTo(303);
+            assertThat(get(player, "/play" + query).body()).isEqualTo(get(player, "/play").body());
+            assertThat(post(player, ROOM, "start=yes").statusCode()).isEqualTo(201);
+            assertThat(post(player, ROOM + query, "start=yes").statusCode()).isEqualTo(201);
+            assertThat(post(partner, ROOM + query, "start=yes").statusCode()).isEqualTo(200);
+            assertThat(get(partner, ENGINE + query).body()).contains("Μηδενική πίεση: άνοιξε την εξαέρωση.", "Σταθερή ροή: άδειασε τη δεξαμενή.")
+                    .doesNotContain("Μηδενική πίεση: άνοιξε την παροχή");
+            assertThat(get(player, "/api/radio" + query).body()).contains("····· / −−−·· / ·−−−−");
+            assertThat(post(player, "/api/radio" + query, "signal=581").statusCode()).isEqualTo(200);
+            var order = List.of("vent-line", "prime-pump", "drain-tank", "close-breaker");
+            for (int i = 0; i < order.size(); i++) {
+                assertThat(post(player, ENGINE + query, "action=" + order.get(i) + "&revision=" + i).statusCode())
+                        .isEqualTo(200);
+            }
+            assertThat(get(player, ENGINE + query).body()).contains("\"power\":315");
+            assertProgress(get(player, ENGINE), 0, false);
+            assertThat(post(partner, "/api/archive" + query, "record=Q60750512").statusCode()).isEqualTo(200);
+            String setting = ArchiveWeather.snapshot().setting(List.of(1, 2, 3, 4, 5, 6, 7, 8));
+            assertThat(post(player, "/api/archive" + query, "setting=" + setting).statusCode()).isEqualTo(200);
+            server.close();
+            server = new DemoServer(0, temporaryDirectory.resolve("escapehub.db"));
+            server.start();
+            signIn(player, "Maker");
+            signIn(partner, "Partner");
+            assertThat(post(player, ROOM + query, "start=resume").statusCode()).isEqualTo(201);
+            assertThat(post(partner, ROOM + query, "start=yes").statusCode()).isEqualTo(200);
+            assertThat(get(partner, ENGINE + query).body()).contains("\"power\":315", "\"lanternReady\":true");
+            String answer = "setting=" + setting + "&power=315&message=581";
+            assertThat(post(player, LANTERN + query, answer).statusCode()).isEqualTo(200);
+            assertThat(post(partner, LANTERN + query, answer).body()).contains("\"lanternLit\":true");
+            assertThat(post(player, "/api/builder", "action=publish&code=" + code).statusCode()).isEqualTo(200);
+            signIn(stranger, "Stranger");
+            assertThat(get(stranger, "/play" + query).statusCode()).isEqualTo(200);
+            assertThat(post(player, ROOM + query, "start=yes").body()).contains("\"steps\":0");
+        }
+    }
+
+    @Test
+    void fullAlpsTemplateKeepsTheInvestigationAndUsesEditedNamesAndLuggageCode() throws Exception {
+        signIn(player, "Maker");
+        var definition = template(1);
+        var settings = definition.getAsJsonObject("alps");
+        var names = settings.getAsJsonArray("names");
+        names.set(4, new com.google.gson.JsonPrimitive("Alex Violet"));
+        names.set(6, new com.google.gson.JsonPrimitive("John Snow"));
+        names.set(7, new com.google.gson.JsonPrimitive("Peter Green"));
+        settings.addProperty("year", "1982");
+        settings.addProperty("bagTag", "Z-42");
+        settings.addProperty("medical", "Ημικρανία · Αναλγητικό");
+        String code = saveTemplate(definition);
+        String query = "?mission=" + code;
+        String route = "/api/alps/interrogation" + query + "&solo";
+        String terminal = "/api/alps/terminal" + query + "&solo";
+        var launch = post(player, "/api/custom-mission", "action=start&code=" + code + "&mode=solo");
+        assertThat(JsonParser.parseString(launch.body()).getAsJsonObject().get("url").getAsString())
+                .isEqualTo("/alps" + query);
+        assertThat(get(player, "/alps" + query).body()).contains("action=\"/alps" + query + "\"");
+        assertThat(post(player, "/alps" + query, "mode=solo").headers().firstValue("Location"))
+                .contains("/alps" + query + "&solo");
+        assertThat(get(player, "/alps" + query + "&solo").body()).contains("John Snow", "train-carriages");
+        assertThat(get(player, route).body()).contains("Alex Violet").doesNotContain("Peter Green", "1982");
+        collectStatements(player, route, false);
+        assertThat(post(player, route, "question=simon-access&evidence=clara").statusCode()).isEqualTo(200);
+        assertThat(get(player, route).body()).contains("John Snow", "Peter Green", "12/03/1982", "Ημικρανία · Αναλγητικό");
+        assertThat(post(player, route, "puzzle=identity&record=B-14&archive=birth,signature,health").statusCode())
+                .isEqualTo(200);
+        assertThat(post(player, route, "puzzle=examine&record=search-warrant").statusCode()).isEqualTo(200);
+        assertThat(post(player, route, "puzzle=examine&record=luggage-transfer-slip").body()).contains("Z-42");
+        assertThat(post(player, route, "puzzle=luggage&code=1971").statusCode()).isEqualTo(422);
+        assertThat(post(player, route, "puzzle=luggage&code=1982").statusCode()).isEqualTo(200);
+        for (String id : List.of("k17-technical-report", "k17-next-of-kin")) {
+            assertThat(post(player, route, "puzzle=examine&record=" + id).statusCode()).isEqualTo(200);
+        }
+        assertThat(post(player, terminal, "action=search&query=Spiez").body()).contains("\"verified\":true");
+        assertThat(post(player, terminal, "action=weather").statusCode()).isEqualTo(200);
+        assertThat(post(player, terminal, "action=transfer&hour=19&record=cold-office").statusCode()).isEqualTo(200);
+        assertThat(post(player, route, "question=vincent-spiez&evidence=spiez-transfer-receipt").statusCode()).isEqualTo(200);
+        for (String id : List.of("person-vincent", "passenger-identity", "search-warrant", "k17-technical-report",
+                "k17-next-of-kin", "vincent", "spiez-transfer-receipt", "vincent-spiez")) {
+            assertThat(post(player, route, "board=pin&id=" + id + "&x=120&y=310").statusCode()).isEqualTo(200);
+        }
+        for (String pair : List.of("passenger-identity&other=search-warrant", "richard-red&other=k17-technical-report",
+                "k17-technical-report&other=k17-next-of-kin", "k17-next-of-kin&other=person-vincent",
+                "vincent&other=spiez-transfer-receipt", "spiez-transfer-receipt&other=vincent-spiez",
+                "false-alibi&other=person-vincent")) {
+            assertThat(post(player, route, "board=link&id=" + pair).statusCode()).isEqualTo(200);
+        }
+        assertThat(get(player, route).body()).contains("Κύριος ύποπτος: Alex Violet", "Ο John Snow ήταν ο Peter Green");
+        assertThat(post(player, route, "report=select&suspect=person-vincent").statusCode()).isEqualTo(200);
+        assertThat(report(post(player, route, "report=submit&suspect=person-vincent").body()).has("durationSeconds")).isTrue();
+        assertThat(post(player, "/alps", "mode=solo").statusCode()).isEqualTo(303);
+        assertThat(get(player, "/api/alps/interrogation?solo").body()).contains("Vincent Violet", "\"findings\":[]")
+                .doesNotContain("Alex Violet");
+        server.close();
+        server = new DemoServer(0, temporaryDirectory.resolve("escapehub.db"));
+        server.start();
+        signIn(player, "Maker");
+        assertThat(post(player, "/alps" + query, "mode=solo").statusCode()).isEqualTo(303);
+        assertThat(report(get(player, route).body()).has("durationSeconds")).isTrue();
+
+        assertThat(post(player, "/api/builder", "action=publish&code=" + code).statusCode()).isEqualTo(200);
+        assertThat(post(player, "/teams", "name=Template").statusCode()).isEqualTo(303);
+        try (HttpClient partner = newPlayer()) {
+            signIn(partner, "Partner");
+            assertThat(post(partner, "/teams", "code=" + inviteCode(player)).statusCode()).isEqualTo(303);
+            assertThat(post(player, "/alps" + query, "role=INTERROGATOR").statusCode()).isEqualTo(303);
+            assertThat(post(partner, "/alps" + query, "role=DETECTIVE").statusCode()).isEqualTo(303);
+            assertThat(post(player, "/alps" + query, "mode=team").statusCode()).isEqualTo(303);
+            String shared = "/api/alps/interrogation" + query;
+            assertThat(post(partner, shared, "question=bruce").statusCode()).isEqualTo(403);
+            assertThat(post(player, shared, "question=bruce").statusCode()).isEqualTo(200);
+            assertThat(get(partner, shared).body()).contains("Είδα τον Snow να πηγαίνει");
+            assertThat(get(player, route).statusCode()).isEqualTo(403);
+        }
+    }
+
     @Test
     void protectsAlpsRolesAndRejectsSimultaneousClaimsForTheSameRole() throws Exception {
         assertThat(get(player, "/alps").headers().firstValue("Location")).contains("/login");

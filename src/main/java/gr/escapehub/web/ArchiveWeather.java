@@ -21,7 +21,7 @@ record ArchiveWeather(List<WindHour> hours) {
     static final int START_HOUR = 14;
     static final int END_HOUR = 17;
     static final List<String> DIRECTIONS = List.of("Β", "ΒΑ", "Α", "ΝΑ", "Ν", "ΝΔ", "Δ", "ΒΔ");
-    static final List<Integer> POSITIONS = List.of(3, 7, 2, 6, 1, 5, 8, 4);
+    static final List<Integer> POSITIONS = gr.escapehub.mission.TemplateSettings.LIGHTHOUSE.positions();
     static final URI WIKIDATA_API = URI.create("https://www.wikidata.org/w/api.php");
     private static final URI WIKIDATA = URI.create(
             WIKIDATA_API + "?action=wbgetclaims&entity=" + RECORD_ID + "&property=P625&format=xml");
@@ -40,13 +40,17 @@ record ArchiveWeather(List<WindHour> hours) {
     }
 
     String setting() {
+        return setting(POSITIONS);
+    }
+
+    String setting(List<Integer> positions) {
         WindHour strongest = hours.get(START_HOUR);
         for (int hour = START_HOUR + 1; hour <= END_HOUR; hour++) {
             if (hours.get(hour).gust() > strongest.gust()) {
                 strongest = hours.get(hour);
             }
         }
-        return POSITIONS.get(strongest.sector()).toString();
+        return positions.get(strongest.sector()).toString();
     }
 
     static ArchiveWeather load(boolean liveArchive) throws IOException {

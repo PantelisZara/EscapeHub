@@ -4,9 +4,12 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import gr.escapehub.account.Account;
 import gr.escapehub.account.AccountRegistry;
+import gr.escapehub.account.CustomMissionStore;
 import gr.escapehub.account.ShiftStore;
 import gr.escapehub.account.TeamRegistry;
 import gr.escapehub.mission.AlpsInvestigation;
+import gr.escapehub.mission.CustomMission;
+import gr.escapehub.mission.TemplateSettings;
 import gr.escapehub.mission.AlpsLobby;
 import gr.escapehub.mission.AlpsPuzzles;
 import gr.escapehub.mission.AlpsLobby.Role;
@@ -48,16 +51,11 @@ public final class DemoServer implements AutoCloseable {
     private static final String LOGIN_COOKIE = "escapehub-account";
     private static final String LOGIN_FOR_MISSION = "/login?next=play";
     private static final int MAX_FORM_BYTES = 512;
-    private static final String GENERATOR_POWER = "240";
-    private static final List<String> MECHANISMS = List.of("open-valve", "prime-pump", "start-generator", "close-breaker");
-    private static final Set<String> ENGINE_CONTROLS = Set.of(
-            "open-valve", "prime-pump", "start-generator", "vent-line", "drain-tank", "close-breaker");
-    private static final List<String> MORSE_DIGITS = List.of(
-            "−−−−−", "·−−−−", "··−−−", "···−−", "····−",
-            "·····", "−····", "−−···", "−−−··", "−−−−·");
+    private static final Set<String> ENGINE_CONTROLS = Set.copyOf(TemplateSettings.CONTROLS);
     private static final Map<String, String> ASSETS = Map.ofEntries(
             Map.entry("/", "catalog.html"), Map.entry("/play", "index.html"),
             Map.entry("/style.css", "style.css"), Map.entry("/app.js", "app.js"),
+            Map.entry("/builder", "builder.html"), Map.entry("/builder.js", "builder.js"),
             Map.entry("/register", "register.html"), Map.entry("/register.js", "register.js"),
             Map.entry("/lighthouse.png", "lighthouse.png"), Map.entry("/alps-train.webp", "alps-train.webp"),
             Map.entry("/alps-train.mp4", "alps-train.mp4"), Map.entry("/alps-train.js", "alps-train.js"),
@@ -79,7 +77,9 @@ public final class DemoServer implements AutoCloseable {
     private final Map<InetAddress, LoginWindow> loginWindows = new HashMap<>();
     private final AccountRegistry accounts;
     private final TeamRegistry teams;
-    private final ShiftStore shifts;
+    private final GameScope originalGame;
+    private final CustomMissionStore customMissions;
+    private final List<CustomMission> builderTemplates;
 
     public DemoServer(int port) throws IOException {
         this("127.0.0.1", port, ArchiveWeather.snapshot(), databaseFile(), legacyAccountFile(), new AlpsArchiveClient(false));
@@ -111,7 +111,13 @@ public final class DemoServer implements AutoCloseable {
         }
         accounts = new AccountRegistry(databaseFile, legacyFile);
         teams = new TeamRegistry(accounts);
-        shifts = new ShiftStore(accounts);
+        originalGame = new GameScope("", null, new ShiftStore(accounts));
+        customMissions = new CustomMissionStore(accounts);
+        builderTemplates = List.of(
+                new CustomMission("lighthouse", "Το τελευταίο σήμα", "Ερευνήστε τον απομονωμένο φάρο.",
+                        "Το σήμα αποκαταστάθηκε!", List.of(), TemplateSettings.LIGHTHOUSE, null),
+                new CustomMission("alps", alps.title(), "Ερευνήστε μια μυστηριώδη υπόθεση σε ένα νυχτερινό τρένο.",
+                        "Η υπόθεση έκλεισε", List.of(), null, TemplateSettings.ALPS));
         this.weather = weather;
         this.alpsArchive = alpsArchive;
         server = HttpServer.create(new InetSocketAddress(bindAddress, port), 0);
@@ -172,82 +178,182 @@ public final class DemoServer implements AutoCloseable {
             exchange.getResponseHeaders().set("Content-Security-Policy",
                     "default-src 'self'; form-action 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; frame-src "
                             + (path.equals("/play") ? "https://www.wikidata.org" : "'none'"));
-            String method = exchange.getRequestMethod();
-            if (path.equals("/login")) {
-                login(exchange, method);
-            } else if (path.equals("/logout")) {
-                logout(exchange, method);
-            } else if (path.equals("/teams")) {
-                teamsPage(exchange, method);
-            } else if (path.equals("/alps")) {
-                alpsPage(exchange, method);
-            } else if (path.equals("/api/alps/terminal")) {
-                alpsTerminal(exchange, method);
-            } else if (path.equals("/api/alps/interrogation")) {
-                alpsInterrogation(exchange, method);
-            } else if (path.equals("/api/room")) {
-                enterRoom(exchange, method);
-            } else if (path.equals("/api/accounts")) {
-                registerAccount(exchange, method);
-            } else if (path.equals("/api/engine-room")) {
-                engineRoom(exchange, method);
-            } else if (path.equals("/api/radio")) {
-                radio(exchange, method);
-            } else if (path.equals("/api/archive")) {
-                archive(exchange, method);
-            } else if (path.equals("/api/lantern")) {
-                lantern(exchange, method);
-            } else if (ASSETS.containsKey(path)) {
-                if (!method.equals("GET")) {
-                    methodNotAllowed(exchange, "GET");
-                    return;
-                }
-                if (path.equals("/play")) {
-                    String username = signedInUsername(exchange);
-                    if (username == null) {
-                        redirect(exchange, LOGIN_FOR_MISSION);
-                        return;
+            String query = exchange.getRequestURI().getRawQuery();
+            if (query != null && query.startsWith("mission=")) {
+                if (path.equals("/api/alps/terminal")) {
+                    GameScope scope;
+                    synchronized (this) {
+                        scope = templateScope(exchange, path, query);
                     }
-                    String teamName;
-                    try {
-                        teamName = teams.forMember(username).map(TeamRegistry.Team::name)
-                                .orElse("Δεν ανήκεις ακόμη σε ομάδα");
-                    } catch (IOException storageFailure) {
-                        respond(exchange, 503, "text/plain", "Teams unavailable");
-                        return;
+                    if (scope != null) {
+                        route(exchange, path, scope);
                     }
-                    renderPage(exchange, "index.html", 200, Map.of(
-                            "{{team-name}}", escapeHtml(teamName)));
-                    return;
-                }
-                if (path.equals("/")) {
-                    catalog(exchange, signedInUsername(exchange));
-                    return;
-                }
-                if (path.equals("/register")) {
-                    renderPage(exchange, "register.html", 200, Map.of(
-                            "{{login-url}}", returnsToMission(exchange) ? LOGIN_FOR_MISSION : "/login"));
-                    return;
-                }
-                String type = switch (path) {
-                    case "/style.css" -> "text/css";
-                    case "/app.js", "/register.js", "/alps-train.js" -> "text/javascript";
-                    case "/lighthouse.png" -> "image/png";
-                    case "/alps-train.webp" -> "image/webp";
-                    case "/alps-train.mp4" -> "video/mp4";
-                    case "/fonts/GFSDidot-Regular.ttf", "/fonts/GFSNeohellenic.ttf" -> "font/ttf";
-                    default -> "text/html";
-                };
-                try (var resource = DemoServer.class.getResourceAsStream("/web/" + ASSETS.get(path))) {
-                    if (resource == null) {
-                        respond(exchange, 404, "text/plain", "Not found");
-                    } else {
-                        respond(exchange, 200, type, resource.readAllBytes());
+                } else {
+                    synchronized (this) {
+                        var scope = templateScope(exchange, path, query);
+                        if (scope != null) {
+                            route(exchange, path, scope);
+                        }
                     }
                 }
             } else {
-                respond(exchange, 404, "text/plain", "Not found");
+                route(exchange, path, originalGame);
             }
+        }
+    }
+
+    private record GameScope(String code, CustomMission copy, ShiftStore store) {
+        String key(String id) {
+            return code.isEmpty() ? id : code + ":" + id;
+        }
+
+        String url(String path) {
+            if (code.isEmpty()) {
+                return path;
+            }
+            return path.replace("?solo", "") + "?mission=" + code + (path.endsWith("?solo") ? "&solo" : "");
+        }
+
+        TemplateSettings.Lighthouse lighthouseSettings() {
+            return copy == null ? TemplateSettings.LIGHTHOUSE : copy.lighthouse();
+        }
+
+        TemplateSettings.Alps alpsSettings() {
+            return copy == null ? TemplateSettings.ALPS : copy.alps();
+        }
+    }
+
+    private boolean canPlayTemplate(CustomMissionStore.Saved saved, String username) throws IOException {
+        if (saved.published() || saved.owner().equals(username)) {
+            return true;
+        }
+        var ownerTeam = teams.forMember(saved.owner());
+        return ownerTeam.isPresent() && teams.forMember(username)
+                .map(team -> team.code().equals(ownerTeam.orElseThrow().code())).orElse(false);
+    }
+
+    private GameScope templateScope(HttpExchange exchange, String path, String query) throws IOException {
+        String username = signedInUsername(exchange);
+        if (username == null) {
+            respond(exchange, 401, "text/plain", "Sign in before playing");
+            return null;
+        }
+        if (!query.matches("mission=[0-9A-F]{12}(&solo)?")) {
+            respond(exchange, 400, "text/plain", "Invalid mission code");
+            return null;
+        }
+        String code = query.substring(8, 20);
+        try {
+            var saved = customMissions.find(code);
+            if (saved != null && canPlayTemplate(saved, username)) {
+                var copy = saved.definition();
+                boolean lighthousePath = Set.of("/play", "/api/room", "/api/engine-room", "/api/radio",
+                        "/api/archive", "/api/lantern").contains(path);
+                boolean alpsPath = Set.of("/alps", "/api/alps/terminal", "/api/alps/interrogation").contains(path);
+                if (lighthousePath && copy.lighthouse() != null || alpsPath && copy.alps() != null) {
+                    return new GameScope(code, copy, new ShiftStore(accounts, customMissions, code));
+                }
+            }
+            respond(exchange, 404, "text/plain", "Mission unavailable");
+        } catch (IOException storageFailure) {
+            respond(exchange, 503, "text/plain", "Mission unavailable");
+        }
+        return null;
+    }
+
+    private static boolean soloGame(HttpExchange exchange) {
+        String query = exchange.getRequestURI().getRawQuery();
+        return "solo".equals(query) || query != null && query.endsWith("&solo");
+    }
+
+    private void route(HttpExchange exchange, String path, GameScope scope) throws IOException {
+        String method = exchange.getRequestMethod();
+        if (path.equals("/login")) {
+            login(exchange, method);
+        } else if (path.equals("/logout")) {
+            logout(exchange, method);
+        } else if (path.equals("/teams")) {
+            teamsPage(exchange, method);
+        } else if (path.equals("/alps")) {
+            alpsPage(exchange, method, scope);
+        } else if (path.equals("/api/builder")) {
+            builderApi(exchange, method);
+        } else if (path.equals("/api/custom-mission")) {
+            customMissionApi(exchange, method);
+        } else if (path.equals("/api/alps/terminal")) {
+            alpsTerminal(exchange, method, scope);
+        } else if (path.equals("/api/alps/interrogation")) {
+            alpsInterrogation(exchange, method, scope);
+        } else if (path.equals("/api/room")) {
+            enterRoom(exchange, method, scope);
+        } else if (path.equals("/api/accounts")) {
+            registerAccount(exchange, method);
+        } else if (path.equals("/api/engine-room")) {
+            engineRoom(exchange, method, scope);
+        } else if (path.equals("/api/radio")) {
+            radio(exchange, method, scope);
+        } else if (path.equals("/api/archive")) {
+            archive(exchange, method, scope);
+        } else if (path.equals("/api/lantern")) {
+            lantern(exchange, method, scope);
+        } else if (ASSETS.containsKey(path)) {
+            if (!method.equals("GET")) {
+                methodNotAllowed(exchange, "GET");
+                return;
+            }
+            if (path.equals("/builder") && signedInUsername(exchange) == null) {
+                redirect(exchange, "/login");
+                return;
+            }
+            if (path.equals("/play")) {
+                String username = signedInUsername(exchange);
+                if (username == null) {
+                    redirect(exchange, LOGIN_FOR_MISSION);
+                    return;
+                }
+                String teamName;
+                try {
+                    teamName = teams.forMember(username).map(TeamRegistry.Team::name)
+                            .orElse("Δεν ανήκεις ακόμη σε ομάδα");
+                } catch (IOException storageFailure) {
+                    respond(exchange, 503, "text/plain", "Teams unavailable");
+                    return;
+                }
+                var substitutions = new LinkedHashMap<String, String>();
+                if (scope.copy() != null) {
+                    substitutions.put("Το τελευταίο σήμα", escapeHtml(scope.copy().title()));
+                }
+                substitutions.put("{{team-name}}", escapeHtml(teamName));
+                renderPage(exchange, "index.html", 200, substitutions);
+                return;
+            }
+            if (path.equals("/")) {
+                catalog(exchange, signedInUsername(exchange));
+                return;
+            }
+            if (path.equals("/register")) {
+                renderPage(exchange, "register.html", 200, Map.of(
+                        "{{login-url}}", returnsToMission(exchange) ? LOGIN_FOR_MISSION : "/login"));
+                return;
+            }
+            String type = switch (path) {
+                case "/style.css" -> "text/css";
+                case "/app.js", "/register.js", "/alps-train.js", "/builder.js" -> "text/javascript";
+                case "/lighthouse.png" -> "image/png";
+                case "/alps-train.webp" -> "image/webp";
+                case "/alps-train.mp4" -> "video/mp4";
+                case "/fonts/GFSDidot-Regular.ttf", "/fonts/GFSNeohellenic.ttf" -> "font/ttf";
+                default -> "text/html";
+            };
+            try (var resource = DemoServer.class.getResourceAsStream("/web/" + ASSETS.get(path))) {
+                if (resource == null) {
+                    respond(exchange, 404, "text/plain", "Not found");
+                } else {
+                    respond(exchange, 200, type, resource.readAllBytes());
+                }
+            }
+        } else {
+            respond(exchange, 404, "text/plain", "Not found");
         }
     }
 
@@ -322,27 +428,183 @@ public final class DemoServer implements AutoCloseable {
                 "{{mission-action}}", actionLabel));
     }
 
-    private void alpsPage(HttpExchange exchange, String method) throws IOException {
+    private synchronized void builderApi(HttpExchange exchange, String method) throws IOException {
+        String username = signedInUsername(exchange);
+        if (username == null) {
+            respond(exchange, 401, "application/json", "{}");
+            return;
+        }
+        try {
+            if (method.equals("GET")) {
+                var team = teams.forMember(username);
+                respond(exchange, 200, "application/json", TERMINAL_JSON.toJson(Map.of(
+                        "missions", customMissions.owned(username), "templates", builderTemplates,
+                        "team", team.map(TeamRegistry.Team::name).orElse(""))));
+                return;
+            }
+            if (!method.equals("POST")) {
+                methodNotAllowed(exchange, "GET, POST");
+                return;
+            }
+            var form = readForm(exchange, 65536);
+            if (form == null) {
+                return;
+            }
+            String action = form.getOrDefault("action", "");
+            String code = form.getOrDefault("code", "");
+            if (action.equals("preview") && (form.keySet().equals(Set.of("action", "puzzle"))
+                    || form.keySet().equals(Set.of("action", "puzzle", "answer")))) {
+                CustomMission.Puzzle puzzle;
+                try {
+                    puzzle = TERMINAL_JSON.fromJson(form.get("puzzle"), CustomMission.Puzzle.class);
+                    if (puzzle == null) {
+                        throw new IllegalArgumentException("Puzzle required");
+                    }
+                } catch (RuntimeException invalid) {
+                    respond(exchange, 422, "application/json", "{}");
+                    return;
+                }
+                boolean correct = form.containsKey("answer") && puzzle.accepts(form.get("answer"));
+                respond(exchange, 200, "application/json", TERMINAL_JSON.toJson(Map.of(
+                        "puzzle", puzzle.visible(correct, "all", "", ""), "correct", correct)));
+                return;
+            }
+            if (action.equals("create") || action.equals("save")) {
+                if (!form.keySet().equals(action.equals("create") ? Set.of("action", "definition")
+                        : Set.of("action", "definition", "code"))) {
+                    respond(exchange, 400, "application/json", "{}");
+                    return;
+                }
+                CustomMission definition;
+                try {
+                    definition = TERMINAL_JSON.fromJson(form.get("definition"), CustomMission.class);
+                    if (definition == null) {
+                        throw new IllegalArgumentException("Mission required");
+                    }
+                } catch (RuntimeException invalid) {
+                    respond(exchange, 422, "application/json", "{}");
+                    return;
+                }
+                if (action.equals("create")) {
+                    code = customMissions.create(username, definition);
+                } else if (!customMissions.update(username, code, definition, false)) {
+                    respond(exchange, 409, "application/json", "{}");
+                    return;
+                }
+            } else if (form.keySet().equals(Set.of("action", "code")) && action.equals("publish")) {
+                if (!customMissions.update(username, code, null, true)) {
+                    respond(exchange, 409, "application/json", "{}");
+                    return;
+                }
+            } else if (form.keySet().equals(Set.of("action", "code")) && action.equals("delete")) {
+                if (!customMissions.delete(username, code)) {
+                    respond(exchange, 404, "application/json", "{}");
+                    return;
+                }
+            } else {
+                respond(exchange, 400, "application/json", "{}");
+                return;
+            }
+            if (!action.equals("create")) {
+                discardTemplateProgress(code);
+            }
+            respond(exchange, 200, "application/json", TERMINAL_JSON.toJson(Map.of("code", code)));
+        } catch (IOException storageFailure) {
+            respond(exchange, 503, "application/json", "{}");
+        }
+    }
+
+    private void discardTemplateProgress(String code) {
+        String prefix = code + ":";
+        rooms.keySet().removeIf(key -> key.startsWith(prefix));
+        seatsByUsername.keySet().removeIf(key -> key.startsWith(prefix));
+        alpsTeams.keySet().removeIf(key -> key.startsWith(prefix));
+        alpsSolo.keySet().removeIf(key -> key.startsWith(prefix));
+    }
+
+    private synchronized void customMissionApi(HttpExchange exchange, String method) throws IOException {
+        if (!method.equals("POST")) {
+            methodNotAllowed(exchange, "POST");
+            return;
+        }
+        String username = signedInUsername(exchange);
+        if (username == null) {
+            respond(exchange, 401, "application/json", "{}");
+            return;
+        }
+        var form = readForm(exchange, 2048);
+        if (form == null) {
+            return;
+        }
+        String code = form.getOrDefault("code", "").strip().toUpperCase(Locale.ROOT);
+        String action = form.getOrDefault("action", "");
+        String mode = form.getOrDefault("mode", "");
+        boolean submit = action.equals("submit");
+        if (!code.matches("[0-9A-F]{12}") || !Set.of("solo", "team").contains(mode)
+                || !Set.of("start", "poll", "submit").contains(action)
+                || !form.keySet().equals(submit ? Set.of("action", "code", "mode", "puzzle", "answer")
+                : Set.of("action", "code", "mode"))
+                || (submit && !form.get("puzzle").matches("[0-3]"))) {
+            respond(exchange, 400, "application/json", "{}");
+            return;
+        }
+        try {
+            var saved = customMissions.find(code);
+            if (saved != null && (saved.definition().lighthouse() != null || saved.definition().alps() != null)) {
+                if (!action.equals("start") || !canPlayTemplate(saved, username)) {
+                    respond(exchange, 404, "application/json", "{}");
+                    return;
+                }
+                String path = saved.definition().lighthouse() != null ? "/play" : "/alps";
+                respond(exchange, 200, "application/json", TERMINAL_JSON.toJson(Map.of("url", path + "?mission=" + code)));
+                return;
+            }
+            String teamCode = null;
+            List<String> members = List.of(username);
+            boolean canStart = true;
+            if (mode.equals("team")) {
+                var team = teams.forMember(username);
+                if (team.isEmpty()) {
+                    respond(exchange, 403, "application/json", "{}");
+                    return;
+                }
+                teamCode = team.orElseThrow().code();
+                members = teams.members(teamCode);
+                if (members.size() < 2 || members.size() > 4) {
+                    respond(exchange, 403, "application/json", "{}");
+                    return;
+                }
+                canStart = team.orElseThrow().creator().equals(username);
+            }
+            var result = customMissions.play(username, code, teamCode, members, canStart, action,
+                    submit ? Integer.parseInt(form.get("puzzle")) : -1, form.getOrDefault("answer", ""));
+            respond(exchange, result.status(), "application/json", TERMINAL_JSON.toJson(result.state()));
+        } catch (IOException storageFailure) {
+            respond(exchange, 503, "application/json", "{}");
+        }
+    }
+
+    private void alpsPage(HttpExchange exchange, String method, GameScope scope) throws IOException {
         String username = signedInUsername(exchange);
         if (username == null) {
             redirect(exchange, "/login");
             return;
         }
         if (method.equals("GET")) {
-            handleAlpsLobby(exchange, username, Map.of());
+            handleAlpsLobby(exchange, username, Map.of(), scope);
         } else if (method.equals("POST")) {
             var form = readForm(exchange);
             if (form != null) {
-                handleAlpsLobby(exchange, username, form);
+                handleAlpsLobby(exchange, username, form, scope);
             }
         } else {
             methodNotAllowed(exchange, "GET, POST");
         }
     }
 
-    private AlpsInvestigation loadAlpsCheckpoint(String owner, boolean solo) throws IOException {
-        var investigation = new AlpsInvestigation();
-        var saved = shifts.findAlps(owner, solo);
+    private AlpsInvestigation loadAlpsCheckpoint(String owner, boolean solo, GameScope scope) throws IOException {
+        var investigation = new AlpsInvestigation(scope.alpsSettings());
+        var saved = scope.store().findAlps(owner, solo);
         if (saved.isPresent()) {
             var checkpoint = TERMINAL_JSON.fromJson(saved.orElseThrow(), AlpsInvestigation.Checkpoint.class);
             investigation.restore(checkpoint, alps);
@@ -350,18 +612,18 @@ public final class DemoServer implements AutoCloseable {
         return investigation;
     }
 
-    private void startAlps(String owner, boolean solo, AlpsInvestigation investigation) throws IOException {
+    private void startAlps(String owner, boolean solo, AlpsInvestigation investigation, GameScope scope) throws IOException {
         var before = investigation.checkpoint();
         investigation.start(System.currentTimeMillis());
-        persistAlps(owner, solo, investigation, before);
+        persistAlps(owner, solo, investigation, before, scope);
     }
 
     private void persistAlps(String owner, boolean solo, AlpsInvestigation investigation,
-                             AlpsInvestigation.Checkpoint before) throws IOException {
+                             AlpsInvestigation.Checkpoint before, GameScope scope) throws IOException {
         var checkpoint = investigation.checkpoint();
         if (!checkpoint.equals(before)) {
             try {
-                shifts.saveAlps(owner, solo, TERMINAL_JSON.toJson(checkpoint));
+                scope.store().saveAlps(owner, solo, TERMINAL_JSON.toJson(checkpoint));
             } catch (IOException storageFailure) {
                 investigation.restore(before, alps);
                 throw storageFailure;
@@ -370,9 +632,9 @@ public final class DemoServer implements AutoCloseable {
     }
 
     private boolean saveAlpsProgress(HttpExchange exchange, String owner, boolean solo, AlpsInvestigation investigation,
-                                    AlpsInvestigation.Checkpoint before) throws IOException {
+                                    AlpsInvestigation.Checkpoint before, GameScope scope) throws IOException {
         try {
-            persistAlps(owner, solo, investigation, before);
+            persistAlps(owner, solo, investigation, before, scope);
             return true;
         } catch (IOException storageFailure) {
             respond(exchange, 503, "text/plain", "Alps progress unavailable");
@@ -380,25 +642,25 @@ public final class DemoServer implements AutoCloseable {
         }
     }
 
-    private synchronized void handleAlpsLobby(HttpExchange exchange, String username, Map<String, String> form)
+    private synchronized void handleAlpsLobby(HttpExchange exchange, String username, Map<String, String> form, GameScope scope)
             throws IOException {
         boolean viewing = "GET".equals(exchange.getRequestMethod());
-        if (viewing && "solo".equals(exchange.getRequestURI().getRawQuery()) && alpsSolo.containsKey(username)) {
-            showAlpsTrain(exchange, List.of(Role.values()));
+        if (viewing && soloGame(exchange) && alpsSolo.containsKey(scope.key(username))) {
+            showAlpsTrain(exchange, List.of(Role.values()), scope);
             return;
         }
         if (form.equals(Map.of("mode", "solo")) && alps.acceptsPlayerCount(1)) {
-            if (!alpsSolo.containsKey(username)) {
+            if (!alpsSolo.containsKey(scope.key(username))) {
                 try {
-                    var investigation = loadAlpsCheckpoint(username, true);
-                    startAlps(username, true, investigation);
-                    alpsSolo.put(username, investigation);
+                    var investigation = loadAlpsCheckpoint(username, true, scope);
+                    startAlps(username, true, investigation, scope);
+                    alpsSolo.put(scope.key(username), investigation);
                 } catch (IOException storageFailure) {
                     respond(exchange, 503, "text/plain", "Alps progress unavailable");
                     return;
                 }
             }
-            redirect(exchange, "/alps?solo");
+            redirect(exchange, scope.url("/alps?solo"));
             return;
         }
         Optional<TeamRegistry.Team> membership;
@@ -409,38 +671,38 @@ public final class DemoServer implements AutoCloseable {
             return;
         }
         if (viewing) {
-            var lobby = membership.map(team -> alpsTeams.get(team.code()));
+            var lobby = membership.map(team -> alpsTeams.get(scope.key(team.code())));
             var roles = lobby.map(teamLobby -> teamLobby.rolesFor(username)).orElse(List.of());
             if (!roles.isEmpty()) {
-                showAlpsTrain(exchange, roles);
+                showAlpsTrain(exchange, roles, scope);
                 return;
             }
-            showAlpsLobby(exchange, 200, alpsTeamPanel(membership, username), "");
+            showAlpsLobby(exchange, 200, alpsTeamPanel(membership, username, scope), "", scope);
             return;
         }
         boolean start = form.equals(Map.of("mode", "team"));
         Role role = Arrays.stream(Role.values()).filter(value -> value.name().equals(form.get("role")))
                 .findFirst().orElse(null);
         if (!start && (form.size() != 1 || role == null)) {
-            showAlpsLobby(exchange, 400, alpsTeamPanel(membership, username), "Άγνωστη επιλογή.");
+            showAlpsLobby(exchange, 400, alpsTeamPanel(membership, username, scope), "Άγνωστη επιλογή.", scope);
             return;
         }
         if (membership.isEmpty()) {
-            showAlpsLobby(exchange, 403, alpsTeamPanel(membership, username),
-                    "Για ομαδική έρευνα χρειάζεται συμμετοχή σε ομάδα.");
+            showAlpsLobby(exchange, 403, alpsTeamPanel(membership, username, scope),
+                    "Για ομαδική έρευνα χρειάζεται συμμετοχή σε ομάδα.", scope);
             return;
         }
         var team = membership.orElseThrow();
         if (start && !team.creator().equals(username)) {
-            showAlpsLobby(exchange, 403, teamLobbyPanel(team, username),
-                    "Μόνο ο δημιουργός της ομάδας μπορεί να ξεκινήσει.");
+            showAlpsLobby(exchange, 403, teamLobbyPanel(team, username, scope),
+                    "Μόνο ο δημιουργός της ομάδας μπορεί να ξεκινήσει.", scope);
             return;
         }
-        AlpsLobby lobby = alpsTeams.get(team.code());
+        AlpsLobby lobby = alpsTeams.get(scope.key(team.code()));
         if (!start && lobby == null) {
             try {
-                lobby = new AlpsLobby(loadAlpsCheckpoint(team.code(), false));
-                alpsTeams.put(team.code(), lobby);
+                lobby = new AlpsLobby(loadAlpsCheckpoint(team.code(), false, scope));
+                alpsTeams.put(scope.key(team.code()), lobby);
             } catch (IOException storageFailure) {
                 respond(exchange, 503, "text/plain", "Alps progress unavailable");
                 return;
@@ -448,7 +710,7 @@ public final class DemoServer implements AutoCloseable {
         }
         if (start && lobby != null && lobby.canStart(username, alps)) {
             try {
-                startAlps(team.code(), false, lobby.investigation());
+                startAlps(team.code(), false, lobby.investigation(), scope);
             } catch (IOException storageFailure) {
                 respond(exchange, 503, "text/plain", "Alps progress unavailable");
                 return;
@@ -456,33 +718,33 @@ public final class DemoServer implements AutoCloseable {
         }
         boolean accepted = start ? lobby != null && lobby.start(username, alps) : lobby.select(username, role, alps);
         if (!accepted) {
-            showAlpsLobby(exchange, 409, teamLobbyPanel(team, username),
+            showAlpsLobby(exchange, 409, teamLobbyPanel(team, username, scope),
                     start ? "Δύο παίκτες πρέπει πρώτα να διαλέξουν ρόλο."
-                            : "Ο ρόλος ή η θέση δεν είναι διαθέσιμα.");
+                            : "Ο ρόλος ή η θέση δεν είναι διαθέσιμα.", scope);
             return;
         }
-        redirect(exchange, "/alps");
+        redirect(exchange, scope.url("/alps"));
     }
 
     private record TerminalRun(String player, String owner, boolean solo,
                                AlpsInvestigation investigation, Object runIdentity) { }
 
-    private TerminalRun analystRun(HttpExchange exchange) throws IOException {
+    private TerminalRun analystRun(HttpExchange exchange, GameScope scope) throws IOException {
         String username = signedInUsername(exchange);
         if (username == null) {
             return null;
         }
-        if ("solo".equals(exchange.getRequestURI().getRawQuery())) {
-            AlpsInvestigation investigation = alpsSolo.get(username);
+        if (soloGame(exchange)) {
+            AlpsInvestigation investigation = alpsSolo.get(scope.key(username));
             return investigation == null ? null : new TerminalRun(username, username, true, investigation, investigation);
         }
         var team = teams.forMember(username);
-        AlpsLobby lobby = team.map(member -> alpsTeams.get(member.code())).orElse(null);
+        AlpsLobby lobby = team.map(member -> alpsTeams.get(scope.key(member.code()))).orElse(null);
         return lobby != null && lobby.rolesFor(username).contains(Role.ANALYST)
                 ? new TerminalRun(username, team.orElseThrow().code(), false, lobby.investigation(), lobby.runIdentity()) : null;
     }
 
-    private void alpsTerminal(HttpExchange exchange, String method) throws IOException {
+    private void alpsTerminal(HttpExchange exchange, String method, GameScope scope) throws IOException {
         if (!"POST".equals(method)) {
             methodNotAllowed(exchange, "POST");
             return;
@@ -494,7 +756,7 @@ public final class DemoServer implements AutoCloseable {
         String action = form.getOrDefault("action", "");
         TerminalRun run;
         synchronized (this) {
-            run = analystRun(exchange);
+            run = analystRun(exchange, scope);
             if (run == null) {
                 respond(exchange, 403, "text/plain", "Analyst role required");
                 return;
@@ -510,7 +772,7 @@ public final class DemoServer implements AutoCloseable {
                 var before = investigation.checkpoint();
                 int status = temperature ? investigation.selectTemperature(form.get("hour"))
                         : investigation.acquireTransfer(form.get("hour"), form.get("record"), alps);
-                if (saveAlpsProgress(exchange, run.owner(), run.solo(), investigation, before)) {
+                if (saveAlpsProgress(exchange, run.owner(), run.solo(), investigation, before, scope)) {
                     respond(exchange, status, "application/json", "{}");
                 }
                 return;
@@ -551,7 +813,11 @@ public final class DemoServer implements AutoCloseable {
         }
 
         synchronized (this) {
-            TerminalRun current = analystRun(exchange);
+            if (scope.copy() != null
+                    && templateScope(exchange, "/api/alps/terminal", exchange.getRequestURI().getRawQuery()) == null) {
+                return;
+            }
+            TerminalRun current = analystRun(exchange, scope);
             if (current == null || !current.player().equals(run.player())
                     || current.runIdentity() != run.runIdentity()) {
                 respond(exchange, 409, "application/json", "{}");
@@ -565,14 +831,14 @@ public final class DemoServer implements AutoCloseable {
             if (arrivalTemperature != null) {
                 investigation.verifyWeather(arrivalTemperature);
             }
-            if (!saveAlpsProgress(exchange, current.owner(), current.solo(), investigation, before)) {
+            if (!saveAlpsProgress(exchange, current.owner(), current.solo(), investigation, before, scope)) {
                 return;
             }
         }
         respond(exchange, 200, "application/json", TERMINAL_JSON.toJson(result));
     }
 
-    private synchronized void alpsInterrogation(HttpExchange exchange, String method) throws IOException {
+    private synchronized void alpsInterrogation(HttpExchange exchange, String method, GameScope scope) throws IOException {
         boolean posting = method.equals("POST");
         if (!posting && !method.equals("GET")) {
             methodNotAllowed(exchange, "GET, POST");
@@ -586,9 +852,9 @@ public final class DemoServer implements AutoCloseable {
         AlpsInvestigation investigation;
         List<Role> roles;
         String owner = username;
-        boolean solo = "solo".equals(exchange.getRequestURI().getRawQuery());
+        boolean solo = soloGame(exchange);
         if (solo) {
-            investigation = alpsSolo.get(username);
+            investigation = alpsSolo.get(scope.key(username));
             roles = List.of(Role.values());
         } else {
             Optional<TeamRegistry.Team> membership;
@@ -599,7 +865,7 @@ public final class DemoServer implements AutoCloseable {
                 return;
             }
             owner = membership.map(TeamRegistry.Team::code).orElse("");
-            AlpsLobby lobby = membership.map(team -> alpsTeams.get(team.code())).orElse(null);
+            AlpsLobby lobby = membership.map(team -> alpsTeams.get(scope.key(team.code()))).orElse(null);
             investigation = lobby == null ? null : lobby.investigation();
             roles = lobby == null ? List.of() : lobby.rolesFor(username);
         }
@@ -638,7 +904,7 @@ public final class DemoServer implements AutoCloseable {
             } else {
                 status = 400;
             }
-            if (!saveAlpsProgress(exchange, owner, solo, investigation, before)) {
+            if (!saveAlpsProgress(exchange, owner, solo, investigation, before, scope)) {
                 return;
             }
         }
@@ -650,8 +916,8 @@ public final class DemoServer implements AutoCloseable {
                 "identitySolved", puzzles.solved(AlpsPuzzles.IDENTITY),
                 "luggageSolved", puzzles.solved(AlpsPuzzles.LUGGAGE),
                 "codeHint", luggageAvailable && puzzles.showCodeHint(),
-                "bagTag", luggageAvailable ? AlpsPuzzles.BAG_TAG : "",
-                "documents", identityAvailable ? AlpsPuzzles.documents() : List.of());
+                "bagTag", luggageAvailable ? scope.alpsSettings().bagTag() : "",
+                "documents", identityAvailable ? puzzles.visibleDocuments() : List.of());
         var result = new LinkedHashMap<String, Object>();
         result.put("canAsk", canAsk);
         result.put("canResearch", roles.contains(Role.ANALYST) && investigation.canSearchSpiez());
@@ -664,13 +930,15 @@ public final class DemoServer implements AutoCloseable {
         if (investigation.boardAvailable()) {
             var board = investigation.checkpoint().board();
             result.put("board", Map.of("cards", board.cards(), "connections", board.connections(),
-                    "notes", board.notes(), "accusationUnlocked", board.readyForAccusation()));
+                    "notes", board.notes().stream().map(note -> new gr.escapehub.mission.EvidenceBoard.Note(
+                            note.id(), scope.alpsSettings().text(note.label()), note.anchors())).toList(), "accusationUnlocked", board.readyForAccusation()));
             if (board.readyForAccusation()) {
                 result.put("report", investigation.report());
                 result.put("reportSummary", List.of(
                         "Ο William White ήταν ο Richard Red.",
                         "Εκδίκηση για τον θάνατο της Vera Violet.",
-                        "Η απόδειξη παραλαβής γυαλιών στο Spiez διέψευσε το αρχικό άλλοθι."));
+                        "Η απόδειξη παραλαβής γυαλιών στο Spiez διέψευσε το αρχικό άλλοθι.").stream()
+                        .map(scope.alpsSettings()::text).toList());
             }
         }
         result.put("reply", reply);
@@ -715,20 +983,22 @@ public final class DemoServer implements AutoCloseable {
         };
     }
 
-    private void showAlpsLobby(HttpExchange exchange, int status, String panel, String feedback) throws IOException {
+    private void showAlpsLobby(HttpExchange exchange, int status, String panel, String feedback, GameScope scope) throws IOException {
         renderPage(exchange, "alps.html", status, Map.of(
-                "{{alps-title}}", escapeHtml(alps.title()), "{{panel}}", panel, "{{feedback}}", feedback));
+                "{{alps-title}}", escapeHtml(scope.copy() == null ? alps.title() : scope.copy().title()),
+                "{{panel}}", panel.replace("href=\"/alps\"", "href=\"" + scope.url("/alps") + "\""),
+                "{{feedback}}", feedback, "action=\"/alps\"", "action=\"" + scope.url("/alps") + "\""));
     }
 
-    private String alpsTeamPanel(Optional<TeamRegistry.Team> membership, String username) {
-        return membership.isPresent() ? teamLobbyPanel(membership.orElseThrow(), username) : """
+    private String alpsTeamPanel(Optional<TeamRegistry.Team> membership, String username, GameScope scope) {
+        return membership.isPresent() ? teamLobbyPanel(membership.orElseThrow(), username, scope) : """
                 <p>Δημιούργησε ή μπες σε ομάδα για να παίξεις με συμπαίκτες.</p>
                 <a class="secondary-button" href="/teams">Η ομάδα μου</a>
                 """;
     }
 
-    private String teamLobbyPanel(TeamRegistry.Team team, String username) {
-        AlpsLobby lobby = alpsTeams.get(team.code());
+    private String teamLobbyPanel(TeamRegistry.Team team, String username, GameScope scope) {
+        AlpsLobby lobby = alpsTeams.get(scope.key(team.code()));
         String heading = "<h2>" + escapeHtml(team.name()) + "</h2>";
         if (lobby != null && lobby.started()) {
             return heading + (lobby.rolesFor(username).isEmpty()
@@ -757,10 +1027,17 @@ public final class DemoServer implements AutoCloseable {
                 + "<a class=\"secondary-button\" href=\"/alps\">Ανανέωση ρόλων</a></form>";
     }
 
-    private void showAlpsTrain(HttpExchange exchange, List<Role> roles) throws IOException {
-        renderPage(exchange, "alps-train.html", 200, Map.of(
-                "{{alps-title}}", escapeHtml(alps.title()),
-                "{{roles}}", roles.stream().map(DemoServer::roleName).collect(Collectors.joining(" · "))));
+    private void showAlpsTrain(HttpExchange exchange, List<Role> roles, GameScope scope) throws IOException {
+        var substitutions = new LinkedHashMap<String, String>();
+        substitutions.put("{{alps-title}}", escapeHtml(scope.copy() == null ? alps.title() : scope.copy().title()));
+        substitutions.put("{{roles}}", roles.stream().map(DemoServer::roleName).collect(Collectors.joining(" · ")));
+        if (scope.copy() != null) {
+            for (String phrase : List.of("ο William White, βρέθηκε", "ο White πήγε", "του White με τις τρεις εγγραφές",
+                    "παλιά κατάθεση Vincent", "άλλοθι του Vincent όταν", "Ο Simon βρήκε")) {
+                substitutions.put(phrase, escapeHtml(scope.alpsSettings().text(phrase)));
+            }
+        }
+        renderPage(exchange, "alps-train.html", 200, substitutions);
     }
 
     private static String roleName(Role role) {
@@ -782,11 +1059,15 @@ public final class DemoServer implements AutoCloseable {
     }
 
     private synchronized Optional<Integer> savedProgressFindings(String teamCode) throws IOException {
-        Room active = rooms.get(teamCode);
+        return savedProgressFindings(teamCode, originalGame);
+    }
+
+    private synchronized Optional<Integer> savedProgressFindings(String teamCode, GameScope scope) throws IOException {
+        Room active = rooms.get(scope.key(teamCode));
         if (active != null) {
             return active.hasUnfinishedProgress() ? Optional.of(active.findingsCount()) : Optional.empty();
         }
-        return shifts.find(teamCode)
+        return scope.store().find(teamCode)
                 .filter(ShiftStore.SavedShift::hasProgress)
                 .map(ShiftStore.SavedShift::findingsCount);
     }
@@ -879,24 +1160,29 @@ public final class DemoServer implements AutoCloseable {
     private void leaveTeam(TeamRegistry.Team team, String username) throws IOException {
         boolean lastMember = teams.memberCount(team.code()) <= 1;
         teams.leave(team, username);
-        AlpsLobby lobby = alpsTeams.get(team.code());
-        if (lobby != null && lobby.remove(username)) {
-            alpsTeams.remove(team.code());
-        }
+        alpsTeams.entrySet().removeIf(entry -> belongsToTeam(entry.getKey(), team.code())
+                && entry.getValue().remove(username));
         if (lastMember) {
-            evictRoom(team.code());
+            rooms.keySet().stream().filter(key -> belongsToTeam(key, team.code())).toList().forEach(this::evictRoom);
         } else {
-            RoomSeat seat = seatsByUsername.remove(username);
-            if (seat != null) {
-                seat.room().removePlayer(username);
-            }
+            seatsByUsername.entrySet().removeIf(entry -> {
+                if (entry.getKey().equals(username) || entry.getKey().endsWith(":" + username)) {
+                    entry.getValue().room().removePlayer(username);
+                    return true;
+                }
+                return false;
+            });
         }
     }
 
     private void deleteTeamAndRoom(String teamCode) throws IOException {
         teams.deleteTeam(teamCode);
-        alpsTeams.remove(teamCode);
-        evictRoom(teamCode);
+        alpsTeams.keySet().removeIf(key -> belongsToTeam(key, teamCode));
+        rooms.keySet().stream().filter(key -> belongsToTeam(key, teamCode)).toList().forEach(this::evictRoom);
+    }
+
+    private static boolean belongsToTeam(String key, String teamCode) {
+        return key.equals(teamCode) || key.endsWith(":" + teamCode);
     }
 
     private void evictRoom(String teamCode) {
@@ -1084,7 +1370,7 @@ public final class DemoServer implements AutoCloseable {
         }
     }
 
-    private void enterRoom(HttpExchange exchange, String method) throws IOException {
+    private void enterRoom(HttpExchange exchange, String method, GameScope scope) throws IOException {
         if (!method.equals("GET") && !method.equals("POST")) {
             methodNotAllowed(exchange, "GET, POST");
             return;
@@ -1097,7 +1383,7 @@ public final class DemoServer implements AutoCloseable {
         if (method.equals("GET")) {
             String status;
             try {
-                status = lobbyStatus(username);
+                status = lobbyStatus(username, scope);
             } catch (IOException storageFailure) {
                 respond(exchange, 503, "text/plain", "Shift storage unavailable");
                 return;
@@ -1117,7 +1403,7 @@ public final class DemoServer implements AutoCloseable {
 
         Entry entry;
         try {
-            entry = joinRoom(username, startMode);
+            entry = joinRoom(username, startMode, scope);
         } catch (IOException storageFailure) {
             respond(exchange, 503, "text/plain", "Teams unavailable");
             return;
@@ -1129,33 +1415,33 @@ public final class DemoServer implements AutoCloseable {
         respond(exchange, entry.status(), "application/json", entry.room().snapshot(entry.seat()));
     }
 
-    private synchronized String lobbyStatus(String username) throws IOException {
+    private synchronized String lobbyStatus(String username, GameScope scope) throws IOException {
         var teamOpt = teams.forMember(username);
         if (teamOpt.isEmpty()) {
             return "{\"inTeam\":false,\"isHost\":false,\"roomActive\":false,\"hasSavedProgress\":false,\"savedFindings\":0}";
         }
         var team = teamOpt.orElseThrow();
         boolean isHost = team.creator().equals(username);
-        boolean roomActive = rooms.containsKey(team.code());
-        Optional<Integer> findings = roomActive ? Optional.empty() : savedProgressFindings(team.code());
+        boolean roomActive = rooms.containsKey(scope.key(team.code()));
+        Optional<Integer> findings = roomActive ? Optional.empty() : savedProgressFindings(team.code(), scope);
         return String.format(Locale.ROOT,
                 "{\"inTeam\":true,\"isHost\":%s,\"roomActive\":%s,\"hasSavedProgress\":%s,\"savedFindings\":%d}",
                 isHost, roomActive, findings.isPresent(), findings.orElse(0));
     }
 
-    private synchronized Entry joinRoom(String username, String startMode) throws IOException {
+    private synchronized Entry joinRoom(String username, String startMode, GameScope scope) throws IOException {
         var teamOpt = teams.forMember(username);
         if (teamOpt.isEmpty()) {
             return new Entry(403, null, "Join a team before playing", -1);
         }
-        RoomSeat existing = seatsByUsername.get(username);
+        RoomSeat existing = seatsByUsername.get(scope.key(username));
         if (existing != null) {
             return new Entry(200, existing.room(), null, existing.seat());
         }
 
         var team = teamOpt.orElseThrow();
         String teamCode = team.code();
-        Room room = rooms.get(teamCode);
+        Room room = rooms.get(scope.key(teamCode));
         boolean created = room == null;
         if (created) {
             if (!team.creator().equals(username)) {
@@ -1164,22 +1450,22 @@ public final class DemoServer implements AutoCloseable {
             if (rooms.size() >= MAX_ROOMS) {
                 return new Entry(503, null, "Demo full; restart the server", -1);
             }
-            Optional<ShiftStore.SavedShift> saved = shifts.find(teamCode);
+            Optional<ShiftStore.SavedShift> saved = scope.store().find(teamCode);
             boolean hasProgress = saved.map(ShiftStore.SavedShift::hasProgress).orElse(false);
             if (hasProgress) {
                 if ("yes".equals(startMode)) {
                     return new Entry(409, null, "Saved progress exists; choose resume or new", -1);
                 }
                 if ("new".equals(startMode)) {
-                    room = new Room(lighthouse, teamCode, newSignal(), weather, shifts, 0L);
+                    room = new Room(lighthouse, teamCode, newSignal(scope), weather, scope.store(), 0L, scope.lighthouseSettings());
                 } else {
-                    room = Room.fromSaved(lighthouse, saved.orElseThrow(), weather, shifts);
+                    room = Room.fromSaved(lighthouse, saved.orElseThrow(), weather, scope.store(), scope.lighthouseSettings());
                 }
             } else {
                 if ("resume".equals(startMode)) {
                     return new Entry(409, null, "No saved progress to resume", -1);
                 }
-                room = new Room(lighthouse, teamCode, newSignal(), weather, shifts, 0L);
+                room = new Room(lighthouse, teamCode, newSignal(scope), weather, scope.store(), 0L, scope.lighthouseSettings());
             }
         }
         int seat = room.addPlayer(username);
@@ -1187,26 +1473,30 @@ public final class DemoServer implements AutoCloseable {
             return new Entry(409, null, "Room full", -1);
         }
         if (created) {
-            rooms.put(teamCode, room);
+            rooms.put(scope.key(teamCode), room);
         }
-        seatsByUsername.put(username, new RoomSeat(room, seat));
+        seatsByUsername.put(scope.key(username), new RoomSeat(room, seat));
         return new Entry(created ? 201 : 200, room, null, seat);
     }
 
-    private String newSignal() {
+    private String newSignal(GameScope scope) {
+        if (!scope.lighthouseSettings().signal().isEmpty()) {
+            return scope.lighthouseSettings().signal();
+        }
         return random.ints(0, 10).distinct().limit(3).mapToObj(Integer::toString).collect(Collectors.joining());
     }
 
-    private synchronized RoomSeat roomSeat(HttpExchange exchange) {
-        return seatsByUsername.get(signedInUsername(exchange));
+    private synchronized RoomSeat roomSeat(HttpExchange exchange, GameScope scope) {
+        String username = signedInUsername(exchange);
+        return username == null ? null : seatsByUsername.get(scope.key(username));
     }
 
-    private void engineRoom(HttpExchange exchange, String method) throws IOException {
+    private void engineRoom(HttpExchange exchange, String method, GameScope scope) throws IOException {
         if (!method.equals("GET") && !method.equals("POST")) {
             methodNotAllowed(exchange, "GET, POST");
             return;
         }
-        RoomSeat player = roomSeat(exchange);
+        RoomSeat player = roomSeat(exchange, scope);
         if (player == null) {
             respond(exchange, 401, "text/plain", "Join a room before playing");
             return;
@@ -1230,12 +1520,12 @@ public final class DemoServer implements AutoCloseable {
         respond(exchange, result.status(), "application/json", result.body());
     }
 
-    private void radio(HttpExchange exchange, String method) throws IOException {
+    private void radio(HttpExchange exchange, String method, GameScope scope) throws IOException {
         if (!method.equals("GET") && !method.equals("POST")) {
             methodNotAllowed(exchange, "GET, POST");
             return;
         }
-        RoomSeat player = roomSeat(exchange);
+        RoomSeat player = roomSeat(exchange, scope);
         if (player == null) {
             respond(exchange, 401, "text/plain", "Join a room before playing");
             return;
@@ -1257,12 +1547,12 @@ public final class DemoServer implements AutoCloseable {
         respond(exchange, result.status(), "application/json", result.body());
     }
 
-    private void archive(HttpExchange exchange, String method) throws IOException {
+    private void archive(HttpExchange exchange, String method, GameScope scope) throws IOException {
         if (!method.equals("GET") && !method.equals("POST")) {
             methodNotAllowed(exchange, "GET, POST");
             return;
         }
-        RoomSeat player = roomSeat(exchange);
+        RoomSeat player = roomSeat(exchange, scope);
         if (player == null) {
             respond(exchange, 401, "text/plain", "Join a room before playing");
             return;
@@ -1286,12 +1576,12 @@ public final class DemoServer implements AutoCloseable {
         respond(exchange, result.status(), "application/json", result.body());
     }
 
-    private void lantern(HttpExchange exchange, String method) throws IOException {
+    private void lantern(HttpExchange exchange, String method, GameScope scope) throws IOException {
         if (!method.equals("POST")) {
             methodNotAllowed(exchange, "POST");
             return;
         }
-        RoomSeat player = roomSeat(exchange);
+        RoomSeat player = roomSeat(exchange, scope);
         if (player == null) {
             respond(exchange, 401, "text/plain", "Join a room before playing");
             return;
@@ -1401,6 +1691,7 @@ public final class DemoServer implements AutoCloseable {
     private static final class Room {
         private final String teamCode;
         private final ShiftStore shifts;
+        private final TemplateSettings.Lighthouse settings;
         private final MissionDefinition definition;
         private final String[] activePlayers;
         private final String[] reservedSeats;
@@ -1420,28 +1711,29 @@ public final class DemoServer implements AutoCloseable {
         private Completion completion;
 
         private Room(MissionDefinition definition, String teamCode, String signal, ArchiveWeather weather,
-                ShiftStore shifts, long baseElapsedSeconds) {
+                ShiftStore shifts, long baseElapsedSeconds, TemplateSettings.Lighthouse settings) {
             this.definition = definition;
             activePlayers = new String[definition.maxPlayers()];
             reservedSeats = new String[definition.maxPlayers()];
             this.teamCode = teamCode;
             this.weather = weather;
             this.shifts = shifts;
+            this.settings = settings;
             this.baseElapsedSeconds = baseElapsedSeconds;
-            lanternSetting = weather.setting();
+            lanternSetting = weather.setting(settings.positions());
             initializePuzzles(signal);
         }
 
         private void initializePuzzles(String signal) {
             progress = new MissionProgress(definition.paths().stream().map(MissionDefinition.Path::id).toList());
-            puzzle = new SequentialPuzzle(progress, "engine-room", MECHANISMS, "power:" + GENERATOR_POWER);
+            puzzle = new SequentialPuzzle(progress, "engine-room", settings.sequence(), "power:" + settings.power());
             archive = new ArchivePuzzle(progress, lanternSetting);
             radio = new RadioPuzzle(progress, signal);
         }
 
         static Room fromSaved(MissionDefinition definition, ShiftStore.SavedShift saved, ArchiveWeather weather,
-                ShiftStore shifts) {
-            Room room = new Room(definition, saved.teamCode(), saved.signal(), weather, shifts, saved.elapsedSeconds());
+                ShiftStore shifts, TemplateSettings.Lighthouse settings) {
+            Room room = new Room(definition, saved.teamCode(), saved.signal(), weather, shifts, saved.elapsedSeconds(), settings);
             room.reservedSeats[0] = saved.seat0Username();
             room.reservedSeats[1] = saved.seat1Username();
             room.restoreProgress(saved);
@@ -1449,8 +1741,8 @@ public final class DemoServer implements AutoCloseable {
         }
 
         private void restoreProgress(ShiftStore.SavedShift saved) {
-            for (int step = 0; step < saved.engineSteps() && step < MECHANISMS.size(); step++) {
-                puzzle.act(MECHANISMS.get(step));
+            for (int step = 0; step < saved.engineSteps() && step < settings.sequence().size(); step++) {
+                puzzle.act(settings.sequence().get(step));
             }
             revision = saved.revision();
             archiveIdentified = saved.archiveIdentified();
@@ -1610,7 +1902,7 @@ public final class DemoServer implements AutoCloseable {
                     .collect(Collectors.joining(",")) : "";
             String compass = seat == 0 ? ArchiveWeather.DIRECTIONS.stream().map(Room::quote)
                     .collect(Collectors.joining(",")) : "";
-            String positions = seat == 0 ? ArchiveWeather.POSITIONS.stream().map(Object::toString)
+            String positions = seat == 0 ? settings.positions().stream().map(Object::toString)
                     .collect(Collectors.joining(",")) : "";
             return "{\"identified\":" + archiveIdentified + ",\"date\":" + quote(ArchiveWeather.DATE.toString())
                     + ",\"title\":" + quote(seat == 0 ? ArchiveWeather.RECORD_TITLE : null)
@@ -1634,7 +1926,7 @@ public final class DemoServer implements AutoCloseable {
             }
             String setting = findings.get("setting").strip();
             String power = findings.get("power").strip().replaceFirst("(?i)\\h*v$", "");
-            if (!lanternSetting.equals(setting) || !GENERATOR_POWER.equals(power)
+            if (!lanternSetting.equals(setting) || !settings.power().equals(power)
                     || !radio.message().equalsIgnoreCase(findings.get("message").strip())) {
                 return new ActionResult(reject("lantern"), snapshot(seat));
             }
@@ -1652,9 +1944,8 @@ public final class DemoServer implements AutoCloseable {
         }
 
         synchronized String radioSnapshot(int seat) {
-            String signal = seat == 0 ? radio.signal().chars().mapToObj(digit -> MORSE_DIGITS.get(digit - '0'))
-                    .collect(Collectors.joining(" / ")) : null;
-            String key = seat == 1 ? MORSE_DIGITS.stream().map(Room::quote).collect(Collectors.joining(",")) : "";
+            String signal = seat == 0 ? RadioPuzzle.morse(radio.signal()) : null;
+            String key = seat == 1 ? RadioPuzzle.MORSE_DIGITS.stream().map(Room::quote).collect(Collectors.joining(",")) : "";
             return "{\"signal\":" + quote(signal) + ",\"key\":[" + key + "]"
                     + ",\"ready\":" + definition.acceptsPlayerCount(presentPlayers().size())
                     + ",\"message\":" + quote(radio.message()) + "}";
@@ -1669,10 +1960,10 @@ public final class DemoServer implements AutoCloseable {
                 return new ActionResult(429, snapshot(seat));
             }
             int previousSteps = puzzle.completedSteps();
-            if (previousSteps == MECHANISMS.size()) {
+            if (previousSteps == settings.sequence().size()) {
                 return new ActionResult(200, snapshot(seat));
             }
-            if (!MECHANISMS.get(previousSteps).equals(action)) {
+            if (!settings.sequence().get(previousSteps).equals(action)) {
                 return new ActionResult(reject("engine"), snapshot(seat));
             }
             var before = savedState();
@@ -1703,12 +1994,11 @@ public final class DemoServer implements AutoCloseable {
                             + "\"power\":%s,\"message\":%s,\"setting\":%s,"
                             + "\"lanternReady\":%s,\"lanternLit\":%s,\"lanternConfirmed\":%s,"
                             + "\"partnerLanternConfirmed\":%s,\"completion\":%s,\"manual\":%s}",
-                    names, seat, revision, puzzle.completedSteps(), solved, solved ? GENERATOR_POWER : "null",
+                    names, seat, revision, puzzle.completedSteps(), solved, solved ? settings.power() : "null",
                     quote(radio.message()), quote(archive.solved() ? lanternSetting : null),
                     progress.finalPuzzleAvailable(), completion != null, lanternConfirmed[seat],
                     lanternConfirmed[1 - seat], completed, quote(seat == 1
-                            ? "Μηδενική πίεση: άνοιξε την παροχή. Χαμηλή στάθμη: γέμισε την αντλία. "
-                                    + "Σταθερή ροή: εκκίνησε τη γεννήτρια. Τάση σταθερή: κλείσε τον διακόπτη δικτύου." : null));
+                            ? settings.manual() : null));
         }
 
         private static String quote(String text) {

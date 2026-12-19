@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="el">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mission Builder — EscapeHub</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/builder.js"></script>
+</head>
+<body>
+  <main class="builder-shell">
+    <header class="builder-header">
+      <div>
+        <a class="brand catalog-back" href="/">← Αποστολές</a>
+        <h1>Mission Builder</h1>
+      </div>
+      <nav class="builder-nav" aria-label="Δημιουργία και παιχνίδι">
+        <button id="builder-home" class="secondary-button" type="button">Οι αποστολές μου</button>
+        <a class="secondary-button" href="/teams">Η ομάδα μου</a>
+      </nav>
+    </header>
+    <p id="builder-status" role="status"></p>
+
+    <section id="builder-library">
+      <section class="builder-panel">
+        <h2>Δημιούργησε αποστολή</h2>
+        <div class="builder-templates">
+          <button type="button" class="builder-template builder-blank" data-template="blank">
+            <span class="builder-plus" aria-hidden="true">+</span>
+            <strong>Από την αρχή</strong>
+            <small>Κενή αποστολή</small>
+          </button>
+          <button type="button" class="builder-template" data-template="lighthouse" disabled>
+            <img src="/lighthouse.png" alt="">
+            <strong>Το Τελευταίο Σήμα</strong>
+            <small>Πλήρες πρότυπο αποστολής</small>
+          </button>
+          <button type="button" class="builder-template" data-template="alps" disabled>
+            <img src="/alps-train.webp" alt="">
+            <strong>Οι Ελβετικές Άλπεις</strong>
+            <small>Πλήρες πρότυπο αποστολής</small>
+          </button>
+        </div>
+      </section>
+      <section class="builder-panel">
+        <h2>Οι αποστολές μου</h2>
+        <p id="builder-empty">Δεν έχεις δημιουργήσει αποστολές ακόμη.</p>
+        <div id="builder-missions" class="builder-missions"></div>
+      </section>
+      <section class="builder-panel">
+        <h2>Παίξε με κωδικό</h2>
+        <form id="builder-join" class="builder-join">
+          <label>Κωδικός αποστολής <input name="code" maxlength="12" size="14" pattern="[A-Fa-f0-9]{12}" required autocomplete="off"></label>
+          <label>Τρόπος παιχνιδιού <select name="mode"><option value="solo">Ατομικά</option><option value="team">Με την ομάδα</option></select></label>
+          <button class="return-button">Έναρξη ή συνέχεια</button>
+        </form>
+        <p id="builder-team" class="builder-muted"></p>
+        <p class="builder-muted">Για ομαδική δοκιμή προσχεδίου, μοιράσου τον κωδικό με την ομάδα σου.</p>
+      </section>
+    </section>
+
+    <section id="builder-editor" hidden>
+      <form id="builder-form">
+        <section class="builder-panel builder-editor-head">
+          <img id="builder-editor-image" alt="" hidden>
+          <div class="builder-fields">
+            <h2>Στοιχεία αποστολής</h2>
+            <label>Τίτλος<input name="title" maxlength="80" required></label>
+            <label id="builder-description-field">Περιγραφή<textarea name="description" rows="2" maxlength="600" required></textarea></label>
+            <label id="builder-ending-field">Μήνυμα ολοκλήρωσης<input name="ending" maxlength="240" required></label>
+          </div>
+        </section>
+
+        <section id="builder-generic" class="builder-panel">
+          <div class="builder-heading"><h2>Γρίφοι</h2><span id="builder-count">0 / 4</span></div>
+          <h3 class="builder-add-title">Πρόσθεσε γρίφο</h3>
+          <div id="builder-add" class="builder-add">
+            <button type="button" class="secondary-button" data-add="code">+ Κωδικός</button>
+            <button type="button" class="secondary-button" data-add="sequence">+ Ακολουθία</button>
+            <button type="button" class="secondary-button" data-add="match">+ Αντιστοίχιση</button>
+            <button type="button" class="secondary-button" data-add="morse">+ Μορς</button>
+            <button type="button" class="secondary-button" data-add="lock">+ Κλειδαριά</button>
+            <button type="button" class="secondary-button" data-add="documents">+ Σύγκριση εγγράφων</button>
+          </div>
+          <div id="builder-puzzles" class="builder-puzzles"></div>
+        </section>
+        <div id="builder-native" hidden></div>
+        <footer class="builder-actions">
+          <button class="return-button" type="button" id="builder-test">Δοκιμή</button>
+          <button class="secondary-button" type="submit">Αποθήκευση</button>
+          <button class="return-button" type="button" id="builder-publish">Δημοσίευση</button>
+        </footer>
+      </form>
+    </section>
+
+    <section id="builder-game" hidden>
+      <header id="builder-scene" class="builder-scene">
+        <div>
+          <h2 id="builder-game-title" tabindex="-1"></h2>
+          <p id="builder-game-description"></p>
+        </div>
+      </header>
+      <div class="builder-game-layout">
+        <section class="builder-panel">
+          <div class="builder-heading">
+            <h2>Εξερεύνηση</h2><span id="builder-game-count" aria-live="polite"></span>
+          </div>
+          <progress id="builder-progress" value="0" max="4"></progress>
+          <div id="builder-game-puzzles" class="builder-game-puzzles"></div>
+          <section id="builder-challenge" class="builder-challenge" hidden>
+            <h3 id="builder-challenge-title"></h3>
+            <div id="builder-clue" class="builder-clues"></div>
+            <form id="builder-answer-form">
+              <div id="builder-answer"></div>
+              <p id="builder-answer-status" role="status"></p>
+              <button class="return-button">Υποβολή</button>
+            </form>
+          </section>
+          <section id="builder-finished" class="builder-finished" hidden>
+            <h2>Η ΑΠΟΣΤΟΛΗ ΟΛΟΚΛΗΡΩΘΗΚΕ</h2>
+            <p id="builder-ending"></p>
+            <p id="builder-time"></p>
+            <a class="return-button" href="/">Επιστροφή στις αποστολές</a>
+          </section>
+        </section>
+        <aside class="builder-panel">
+          <h2>Ημερολόγιο ομάδας</h2>
+          <p id="builder-journal-empty" class="builder-muted">Δεν υπάρχουν ευρήματα ακόμη.</p>
+          <ul id="builder-findings" class="builder-findings"></ul>
+        </aside>
+      </div>
+    </section>
+    <dialog id="builder-preview" aria-labelledby="builder-preview-title">
+      <header class="builder-heading">
+        <div><small class="builder-muted">Δοκιμή γρίφου</small><h2 id="builder-preview-title"></h2></div>
+        <button type="button" id="builder-preview-close" class="secondary-button">Κλείσιμο</button>
+      </header>
+      <p class="builder-muted">Βλέπεις όλα τα στοιχεία όπως στο ατομικό παιχνίδι. Η δοκιμή δεν αλλάζει την πρόοδο.</p>
+      <div id="builder-preview-clues" class="builder-clues"></div>
+      <form id="builder-preview-form">
+        <div id="builder-preview-answer"></div>
+        <p id="builder-preview-feedback" role="status"></p>
+        <button id="builder-preview-submit" class="return-button">Υποβολή</button>
+      </form>
+    </dialog>
+  </main>
+</body>
+</html>

@@ -1,5 +1,7 @@
 package gr.escapehub.account;
 
+import com.google.gson.Gson;
+
 import java.io.IOException;
 import java.sql.SQLException;
 import java.util.Optional;
@@ -9,12 +11,25 @@ import java.util.Optional;
  */
 public final class ShiftStore {
     private final AccountRegistry accounts;
+    private final CustomMissionStore custom;
+    private final String missionCode;
+    private static final Gson JSON = new Gson();
 
     public ShiftStore(AccountRegistry accounts) {
+        this(accounts, null, "");
+    }
+
+    public ShiftStore(AccountRegistry accounts, CustomMissionStore custom, String missionCode) {
         this.accounts = accounts;
+        this.custom = custom;
+        this.missionCode = missionCode;
     }
 
     public Optional<SavedShift> find(String teamCode) throws IOException {
+        if (custom != null) {
+            return custom.checkpoint(missionCode, alpsScope(teamCode, false))
+                    .map(state -> JSON.fromJson(state, SavedShift.class));
+        }
         try (var connection = accounts.open();
              var select = connection.prepareStatement("""
                      SELECT team_code, seat0_username, seat1_username, signal, engine_steps, revision,
@@ -47,6 +62,10 @@ public final class ShiftStore {
     }
 
     public void save(SavedShift shift) throws IOException {
+        if (custom != null) {
+            custom.saveCheckpoint(missionCode, alpsScope(shift.teamCode(), false), shift.teamCode(), JSON.toJson(shift));
+            return;
+        }
         try (var connection = accounts.open();
              var upsert = connection.prepareStatement("""
                      INSERT INTO team_shifts (
@@ -86,6 +105,10 @@ public final class ShiftStore {
     }
 
     public void delete(String teamCode) throws IOException {
+        if (custom != null) {
+            custom.deleteCheckpoint(missionCode, alpsScope(teamCode, false));
+            return;
+        }
         try (var connection = accounts.open();
              var remove = connection.prepareStatement("DELETE FROM team_shifts WHERE team_code = ?")) {
             remove.setString(1, teamCode);
@@ -96,6 +119,9 @@ public final class ShiftStore {
     }
 
     public Optional<String> findAlps(String owner, boolean solo) throws IOException {
+        if (custom != null) {
+            return custom.checkpoint(missionCode, alpsScope(owner, solo));
+        }
         try (var connection = accounts.open();
              var select = connection.prepareStatement("SELECT snapshot FROM alps_shifts WHERE scope = ?")) {
             select.setString(1, alpsScope(owner, solo));
@@ -108,6 +134,10 @@ public final class ShiftStore {
     }
 
     public void saveAlps(String owner, boolean solo, String snapshot) throws IOException {
+        if (custom != null) {
+            custom.saveCheckpoint(missionCode, alpsScope(owner, solo), solo ? null : owner, snapshot);
+            return;
+        }
         try (var connection = accounts.open();
              var upsert = connection.prepareStatement("""
                      INSERT INTO alps_shifts(scope, team_code, snapshot) VALUES (?, ?, ?)
