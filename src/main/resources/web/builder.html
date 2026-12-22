@@ -82,6 +82,7 @@
             <button type="button" class="secondary-button" data-add="lock">+ Κλειδαριά</button>
             <button type="button" class="secondary-button" data-add="documents">+ Σύγκριση εγγράφων</button>
           </div>
+          <p class="builder-muted builder-reorder-help">Άλλαξε τη σειρά σύροντας τους γρίφους ή με τα βέλη.</p>
           <div id="builder-puzzles" class="builder-puzzles"></div>
         </section>
         <div id="builder-native" hidden></div>
@@ -130,6 +131,22 @@
         </aside>
       </div>
     </section>
+    <dialog id="builder-publish-review" aria-labelledby="builder-publish-review-title">
+      <header class="builder-heading">
+        <h2 id="builder-publish-review-title">Έλεγχος πριν τη δημοσίευση</h2>
+      </header>
+      <section class="builder-publish-summary">
+        <h3 id="builder-publish-name"></h3>
+        <p id="builder-publish-detail" class="builder-muted"></p>
+        <ol id="builder-publish-puzzles" class="builder-publish-puzzles"></ol>
+        <p class="builder-publish-ready">✓ Τα υποχρεωτικά στοιχεία είναι συμπληρωμένα.</p>
+      </section>
+      <p class="builder-muted">Δοκίμασε την αποστολή πριν τη δημοσιεύσεις. Μετά τη δημοσίευση μπορείς να δημιουργήσεις επεξεργάσιμο αντίγραφο.</p>
+      <form method="dialog" class="builder-actions">
+        <button class="secondary-button" value="cancel" autofocus>Επιστροφή στον editor</button>
+        <button class="return-button" value="publish">Δημοσίευση αποστολής</button>
+      </form>
+    </dialog>
     <dialog id="builder-preview" aria-labelledby="builder-preview-title">
       <header class="builder-heading">
         <div><small class="builder-muted">Δοκιμή γρίφου</small><h2 id="builder-preview-title"></h2></div>
