@@ -834,7 +834,7 @@ button.evidence-note[aria-pressed="true"] { outline:2px solid #fff1ca; }
 .builder-card-actions .danger-button { background:#632f38; color:#ffe3dd; border-color:#d9826c; }
 .builder-card-actions .danger-button:hover:not(:disabled) { background:#7b3b45; border-color:#f09c87; }
 .builder-muted, #builder-empty { color:var(--muted); font-size:.94rem; }
-.builder-join { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto; gap:.65rem; align-items:end; }
+.builder-join { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto; gap:.25rem .65rem; align-items:start; }
 .builder-join label, .builder-puzzle-editor label, .builder-fields label, .builder-challenge label {
   display:grid; gap:.25rem; font-size:.95rem; color:var(--ink);
 }
@@ -843,7 +843,14 @@ button.evidence-note[aria-pressed="true"] { outline:2px solid #fff1ca; }
   border:1px solid var(--line); border-radius:.25rem;
   color:var(--ink); background:#101f29; font:inherit;
 }
+@media (min-width:48.01rem) {
+  .builder-join label { grid-row:1 / span 3; grid-template-rows:subgrid; }
+  .builder-join > button { grid-column:3; grid-row:2; align-self:stretch; }
+}
 .builder-shell textarea { resize:vertical; }
+.builder-format-hint { color:var(--muted); font-size:.84rem; line-height:1.4; overflow-wrap:anywhere; }
+.builder-format-hint.invalid { color:#ffd2c3; }
+.builder-shell input[aria-invalid="true"] { border-color:#d9826c; }
 .builder-shell :is(textarea,select):focus-visible { outline:2px solid var(--brass); outline-offset:2px; }
 .builder-editor-head { display:flex; align-items:flex-start; gap:1rem; }
 .builder-editor-head > img { width:32%; border-radius:.25rem; }

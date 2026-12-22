@@ -15,6 +15,7 @@ let gameRequest = false;
 let pendingSubmission;
 let previewDefinition;
 let previewLoading = false;
+let formatHintId = 0;
 
 function element(tag, label, className) {
   const node = document.createElement(tag);
@@ -152,8 +153,13 @@ function openEditor(definition, code = '') {
   $('#builder-generic').hidden = exact;
   $('#builder-native').hidden = !exact;
   $('#builder-test').textContent = draft.lighthouse ? 'Δοκιμή με την ομάδα' : 'Δοκιμή';
-  if (exact) renderTemplateFields();
-  else renderPuzzles();
+  if (exact) {
+    $('#builder-puzzles').replaceChildren();
+    renderTemplateFields();
+  } else {
+    $('#builder-native').replaceChildren();
+    renderPuzzles();
+  }
 }
 
 function field(label, value, onInput, multiline = false, max = 80) {
@@ -166,6 +172,42 @@ function field(label, value, onInput, multiline = false, max = 80) {
   input.addEventListener('input', () => onInput(input.value));
   wrapper.append(input);
   return wrapper;
+}
+
+function formatField(wrapper, pattern, message, inputMode = 'text', alwaysShow = true) {
+  const input = wrapper.querySelector('input');
+  const maxLength = input.maxLength;
+  input.removeAttribute('maxlength');
+  input.pattern = pattern;
+  input.inputMode = inputMode;
+  const hint = element('small', message, 'builder-format-hint');
+  hint.id = 'builder-format-' + ++formatHintId;
+  hint.hidden = !alwaysShow;
+  input.setAttribute('aria-label', wrapper.firstChild.textContent.trim());
+  input.setAttribute('aria-describedby', hint.id);
+  wrapper.append(hint);
+
+  function update(showError) {
+    input.setCustomValidity('');
+    const tooLong = maxLength >= 0 && input.value.length > maxLength;
+    const invalid = !input.validity.valid || tooLong;
+    const error = input.validity.valueMissing ? 'Συμπλήρωσε το πεδίο. ' + message
+      : tooLong ? 'Μέχρι ' + maxLength + ' χαρακτήρες. ' + message : message;
+    if (invalid) input.setCustomValidity(error);
+    if (showError && invalid) {
+      input.setAttribute('aria-invalid', 'true');
+      hint.textContent = error;
+    } else {
+      input.removeAttribute('aria-invalid');
+      hint.textContent = message;
+    }
+    hint.hidden = !alwaysShow && !(showError && invalid);
+    hint.classList.toggle('invalid', showError && invalid);
+  }
+  input.addEventListener('invalid', () => update(true));
+  input.addEventListener('blur', () => update(true));
+  input.addEventListener('input', () => update(input.hasAttribute('aria-invalid')));
+  update(false);
 }
 
 const mechanisms = {
@@ -187,11 +229,9 @@ function renderTemplateFields() {
       value => { settings.signal = value; }, false, 3);
     const signalInput = signal.querySelector('input');
     signalInput.required = false;
-    signalInput.pattern = '[0-9]{3}';
-    signalInput.inputMode = 'numeric';
+    formatField(signal, '[0-9]{3}', 'Τρία διαφορετικά ψηφία, π.χ. 729. Κενό για τυχαίο κωδικό.', 'numeric');
     const power = field('Τροφοδοσία (V)', settings.power, value => { settings.power = value; }, false, 4);
-    power.querySelector('input').pattern = '[1-9][0-9]{0,3}';
-    power.querySelector('input').inputMode = 'numeric';
+    formatField(power, '[1-9][0-9]{0,3}', 'Ακέραιος από 1 έως 9999, χωρίς το V, π.χ. 240.', 'numeric');
     const actions = Object.keys(mechanisms);
     const sequence = orderControls(Object.values(mechanisms),
       settings.sequence.map(action => actions.indexOf(action) + 1),
@@ -215,17 +255,21 @@ function renderTemplateFields() {
     const names = element('div', null, 'builder-compass builder-names');
     ['Bruce', 'Clara', 'Greta', 'Oliver', 'Vincent', 'Simon', 'Ταυτότητα θύματος',
       'Πραγματική ταυτότητα', 'Vera'].forEach((role, index) => {
-      names.append(field(role, settings.names[index], value => { settings.names[index] = value; }, false, 40));
+      const name = field(role, settings.names[index], value => { settings.names[index] = value; }, false, 40);
+      formatField(name, '[\\p{L}\\-]+ [\\p{L}\\-]+', 'Όνομα και επώνυμο με ένα κενό, π.χ. Anna Adler.', 'text', false);
+      names.append(name);
     });
     const year = field('Έτος γέννησης / κωδικός βαλίτσας', settings.year,
       value => { settings.year = value; }, false, 4);
-    year.querySelector('input').pattern = '(19|20)[0-9]{2}';
-    year.querySelector('input').inputMode = 'numeric';
+    formatField(year, '(19|20)[0-9]{2}', 'Τετραψήφιο έτος από 1900 έως 2099, π.χ. 1971.', 'numeric');
     const bagTag = field('Ετικέτα αποσκευής', settings.bagTag,
       value => { settings.bagTag = value.toUpperCase(); }, false, 4);
-    bagTag.querySelector('input').pattern = '[A-Z]-[0-9]{2}';
+    bagTag.querySelector('input').addEventListener('input', event => {
+      event.currentTarget.value = event.currentTarget.value.toUpperCase();
+    });
+    formatField(bagTag, '[A-Z]-[0-9]{2}', 'Ένα λατινικό γράμμα, παύλα και δύο ψηφία, π.χ. A-17.');
     host.replaceChildren(
-      templatePanel('Πρόσωπα', element('p', 'Αλλαγές ονομάτων εμφανίζονται στις καταθέσεις και τα τεκμήρια.'), names),
+      templatePanel('Πρόσωπα', element('p', 'Γράψε όνομα και επώνυμο με ένα κενό. Κάθε πρόσωπο χρειάζεται διαφορετικό μικρό όνομα.'), names),
       templatePanel('Βιβλιάρια και βαλίτσα', year, bagTag,
         field('Υγεία και φάρμακο του επιβάτη', settings.medical, value => { settings.medical = value; }),
         field('Υγεία και φάρμακο λανθασμένης εγγραφής', settings.otherMedical,
@@ -252,7 +296,7 @@ function puzzleEditor(puzzle, index) {
   card.append(header,
     field('Τίτλος γρίφου', puzzle.title, value => { puzzle.title = value; }),
     field('Εύρημα μετά τη λύση', puzzle.finding, value => { puzzle.finding = value; }, false, 180),
-    field('Στοιχεία για τον λύτη', puzzle.clue, value => { puzzle.clue = value; }, true, 600),
+    field('Στοιχεία για τον παίκτη που απαντά', puzzle.clue, value => { puzzle.clue = value; }, true, 600),
     cooperationEditor(puzzle));
 
   if (['code', 'lock', 'morse'].includes(puzzle.type)) {
@@ -260,10 +304,10 @@ function puzzleEditor(puzzle, index) {
       ? 'Ψηφία προς μετάδοση (3–6)' : 'Σωστός κωδικός ή απάντηση';
     const answer = field(label, puzzle.answer, value => { puzzle.answer = value; }, false,
       puzzle.type === 'lock' ? 4 : puzzle.type === 'morse' ? 6 : 80);
-    if (puzzle.type !== 'code') {
-      const input = answer.querySelector('input');
-      input.inputMode = 'numeric';
-      input.pattern = puzzle.type === 'lock' ? '[0-9]{4}' : '[0-9]{3,6}';
+    if (puzzle.type === 'lock') {
+      formatField(answer, '[0-9]{4}', 'Ακριβώς τέσσερα ψηφία, π.χ. 0518.', 'numeric');
+    } else if (puzzle.type === 'morse') {
+      formatField(answer, '[0-9]{3,6}', 'Από 3 έως 6 ψηφία, π.χ. 729.', 'numeric');
     }
     card.append(answer);
     return card;
@@ -338,7 +382,31 @@ function documentEditor(puzzle) {
 }
 
 function puzzleError(puzzle) {
+  if (!puzzle.title.trim() || !puzzle.finding.trim() || !puzzle.clue.trim()) {
+    return 'Συμπλήρωσε τον τίτλο, τα στοιχεία και το εύρημα του γρίφου.';
+  }
+  if (puzzle.split && !['morse', 'documents'].includes(puzzle.type) && !puzzle.partnerClue.trim()) {
+    return 'Γράψε το στοιχείο που θα βλέπει ο συνεργάτης.';
+  }
+  if (puzzle.type === 'code' && !puzzle.answer.trim()) return 'Γράψε τη σωστή απάντηση.';
+  if (puzzle.type === 'sequence' || puzzle.type === 'match') {
+    const max = puzzle.type === 'sequence' ? 6 : 4;
+    const lists = puzzle.type === 'sequence' ? [puzzle.options] : [puzzle.options, puzzle.targets];
+    if (lists.some(values => values.length < 2 || values.length > max)) {
+      return 'Γράψε 2–' + max + ' επιλογές, μία ανά γραμμή.';
+    }
+    if (lists.some(values => values.some(value => value.length > 80))) {
+      return 'Κάθε επιλογή μπορεί να έχει έως 80 χαρακτήρες.';
+    }
+    if (lists.some(values => new Set(values).size !== values.length)) {
+      return 'Κάθε επιλογή πρέπει να είναι διαφορετική από τις υπόλοιπες της ίδιας λίστας.';
+    }
+  }
   if (puzzle.type === 'documents') {
+    if (puzzle.options.some(label => !label.trim()) || puzzle.documents.some(document =>
+      !document.title.trim() || document.fields.some(value => !value.trim()))) {
+      return 'Συμπλήρωσε τους τίτλους των εγγράφων, τα ονόματα και τις τιμές των πεδίων.';
+    }
     const reference = JSON.stringify(puzzle.documents[0].fields);
     if (puzzle.documents.slice(1).filter(doc => JSON.stringify(doc.fields) === reference).length !== 1) {
       return 'Χρειάζεται ακριβώς μία εγγραφή που να ταιριάζει στο αρχικό έγγραφο.';
@@ -412,27 +480,47 @@ function renderSolution(puzzle, host) {
   }
 }
 
-async function saveDraft() {
-  if (!$('#builder-form').reportValidity()) return false;
-  if (!draft.lighthouse && !draft.alps && (draft.puzzles.length < 2 || draft.puzzles.length > 4)) {
-    status.textContent = 'Χρειάζονται 2–4 γρίφοι.';
-    return false;
+function editorError(message) {
+  status.textContent = message;
+  status.scrollIntoView({ block: 'center' });
+  return false;
+}
+
+function templateError() {
+  if (draft.lighthouse) {
+    const { signal, sequence, positions } = draft.lighthouse;
+    if (signal && new Set(signal).size !== 3) return 'Ασύρματος: βάλε τρία διαφορετικά ψηφία, π.χ. 729.';
+    if (sequence.length !== 4) return 'Μηχανοστάσιο: επίλεξε τέσσερις διαφορετικούς μηχανισμούς με τη σειρά.';
+    if (new Set(positions).size !== 8) return 'Φυλάκιο: χρησιμοποίησε κάθε θέση από 1 έως 8 μόνο μία φορά.';
   }
-  if (draft.lighthouse && (draft.lighthouse.sequence.length !== 4
-      || new Set(draft.lighthouse.positions).size !== 8
-      || (draft.lighthouse.signal && new Set(draft.lighthouse.signal).size !== 3))) {
-    status.textContent = 'Χρειάζονται τέσσερις διαφορετικοί μηχανισμοί, μοναδικές θέσεις και τρία διαφορετικά ψηφία.';
-    return false;
-  }
-  for (const puzzle of draft.puzzles) {
-    const error = puzzleError(puzzle);
-    if (error) {
-      status.textContent = puzzle.title + ': ' + error;
-      status.scrollIntoView({ block: 'center' });
-      return false;
+  if (draft.alps) {
+    const { names, medical, otherMedical } = draft.alps;
+    if (new Set(names.map(name => name.split(' ')[0].toLowerCase())).size !== names.length) {
+      return 'Πρόσωπα: κάθε χαρακτήρας χρειάζεται διαφορετικό μικρό όνομα.';
+    }
+    if (!medical.trim() || !otherMedical.trim()) return 'Βιβλιάρια: συμπλήρωσε τα στοιχεία υγείας και των δύο εγγραφών.';
+    if (medical.trim().toLowerCase() === otherMedical.trim().toLowerCase()) {
+      return 'Βιβλιάρια: τα στοιχεία υγείας της λανθασμένης εγγραφής πρέπει να διαφέρουν.';
     }
   }
+  return '';
+}
+
+async function saveDraft(action) {
+  status.textContent = '';
+  if (!$('#builder-form').reportValidity()) return false;
+  if (!draft.lighthouse && !draft.alps && (draft.puzzles.length < 2 || draft.puzzles.length > 4)) {
+    return editorError('Χρειάζονται 2–4 γρίφοι.');
+  }
+  const invalidTemplate = templateError();
+  if (invalidTemplate) return editorError(invalidTemplate);
+  for (const puzzle of draft.puzzles) {
+    const error = puzzleError(puzzle);
+    if (error) return editorError(puzzle.title + ': ' + error);
+  }
   for (const key of ['title', 'description', 'ending']) draft[key] = $('#builder-form').elements[key].value.trim();
+  if (!draft.title || !draft.description || !draft.ending) return editorError('Συμπλήρωσε τα στοιχεία της αποστολής.');
+  if (action === 'publish' && !confirm('Μετά τη δημοσίευση οι γρίφοι κλειδώνουν. Συνέχεια;')) return false;
   const result = await request('/api/builder', {
     action: draftCode ? 'save' : 'create', ...(draftCode && { code: draftCode }), definition: JSON.stringify(draft)
   });
@@ -446,8 +534,7 @@ async function editorAction(action) {
   if (submitting) return;
   submitting = true;
   try {
-    if (action === 'publish' && !confirm('Μετά τη δημοσίευση οι γρίφοι κλειδώνουν. Συνέχεια;')) return;
-    if (!await saveDraft()) return;
+    if (!await saveDraft(action)) return;
     if (action === 'test') {
       await startGame(draftCode, 'solo');
     } else if (action === 'publish') {
@@ -624,7 +711,7 @@ function renderPuzzle(puzzle, clues, host) {
     const role = puzzle.role === 'solve' ? 'Εσύ υποβάλλεις τη λύση.' : puzzle.role === 'clue'
       ? 'Εσύ έχεις το στοιχείο του συνεργάτη.' : 'Οι συμπαίκτες σου εξετάζουν αυτόν τον γρίφο.';
     clues.append(element('p', role, 'builder-role'),
-      element('p', 'Λύτης: ' + puzzle.solver + ' · Συνεργάτης: ' + puzzle.partner, 'builder-muted'));
+      element('p', 'Απαντά: ' + puzzle.solver + ' · Βοηθά: ' + puzzle.partner, 'builder-muted'));
   }
   if (puzzle.clue) clues.append(element('p', puzzle.clue));
   if (puzzle.partnerClue) clues.append(element('p', puzzle.partnerClue, 'builder-partner-clue'));
@@ -652,8 +739,7 @@ function renderPuzzle(puzzle, clues, host) {
     const answer = input.querySelector('input');
     answer.name = 'answer';
     if (puzzle.type === 'morse') {
-      answer.inputMode = 'numeric';
-      answer.pattern = '[0-9]{3,6}';
+      formatField(input, '[0-9]{3,6}', 'Γράψε έναν αριθμό με 3 έως 6 ψηφία.', 'numeric');
     }
     host.append(input);
     return;
@@ -736,7 +822,7 @@ async function playRequest(action, fields = {}) {
       applyGame(result.data);
       if (action === 'submit') $('#builder-answer-status').textContent =
         result.status === 422 ? 'Δοκίμασε ξανά.' : result.status === 429 ? 'Περίμενε λίγο πριν δοκιμάσεις ξανά.'
-          : result.status === 403 ? 'Η λύση υποβάλλεται από τον λύτη.' : '';
+          : result.status === 403 ? 'Η απάντηση υποβάλλεται από τον παίκτη που έχει αναλάβει τον γρίφο.' : '';
     } else {
       status.textContent = errorMessage(result.status);
       if (result.status === 404 || result.status === 403) {
@@ -773,6 +859,8 @@ $('#builder-home').addEventListener('click', () => loadLibrary());
 $('#builder-form').addEventListener('submit', event => { event.preventDefault(); void editorAction('save'); });
 $('#builder-test').addEventListener('click', () => editorAction('test'));
 $('#builder-publish').addEventListener('click', () => editorAction('publish'));
+formatField($('#builder-join input[name="code"]').closest('label'), '[A-Fa-f0-9]{12}',
+  '12 χαρακτήρες: ψηφία ή λατινικά γράμματα A–F, π.χ. 1A2B3C4D5E6F.');
 $('#builder-join').addEventListener('submit', event => {
   event.preventDefault();
   const form = new FormData(event.currentTarget);
