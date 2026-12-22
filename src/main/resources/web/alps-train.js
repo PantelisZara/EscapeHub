@@ -88,7 +88,7 @@ const announcement = document.querySelector('#interrogation-announcement');
 const status = document.querySelector('#interrogation-status');
 const refresh = document.querySelector('#refresh-interrogation');
 const retry = document.querySelector('#retry-interrogation');
-const investigationUrl = '/api/alps/interrogation' + (location.search === '?solo' ? '?solo' : '');
+const investigationUrl = '/api/alps/interrogation' + location.search;
 
 let investigation = { questions: [], findings: [] };
 let activeNpc = '';
@@ -208,8 +208,14 @@ const journalTitles = {
   'vincent-spiez': 'Ψεύτικο άλλοθι Vincent'
 };
 
+function suspectName(id, fallback) {
+  return investigation.people?.find(person => person.npcId === id)?.name.split(' ')[0] ?? fallback;
+}
+
 function findingTitle(finding) {
-  return journalTitles[finding.id] ?? (finding.npcId ? 'Κατάθεση ' + finding.npc.split(' ')[0] : finding.npc);
+  const title = journalTitles[finding.id];
+  return title?.replace(/Clara|Vincent/g, name => suspectName(name.toLowerCase(), name))
+    ?? (finding.npcId ? 'Κατάθεση ' + finding.npc.split(' ')[0] : finding.npc);
 }
 
 function vincentNeedsEvidence() {
@@ -221,7 +227,7 @@ function vincentPrompt() {
   const mark = document.createElement('span');
   mark.className = 'vincent-prompt';
   mark.textContent = '?';
-  mark.title = 'Δείξε την απόδειξη στον Vincent';
+  mark.title = 'Δείξε την απόδειξη στον ' + suspectName('vincent', 'Vincent');
   mark.setAttribute('aria-label', mark.title);
   return mark;
 }
@@ -356,7 +362,7 @@ function renderNpcs() {
     markers.textContent = marks.map(([symbol]) => symbol).join(' ');
     button.append(markers);
     const descriptions = marks.map(([, description]) => description);
-    if (needsReceipt) descriptions.push('Δείξε την απόδειξη στον Vincent');
+    if (needsReceipt) descriptions.push('Δείξε την απόδειξη στον ' + suspectName('vincent', 'Vincent'));
     button.setAttribute('aria-description', descriptions.join('. '));
     button.setAttribute('aria-pressed', String(npcId === activeNpc));
     button.addEventListener('click', () => {
@@ -918,7 +924,7 @@ for (const action of ['search', 'weather', 'transfer']) {
         rows[0].querySelector('input').focus({ preventScroll: true });
         void loadInterrogation(undefined, true);
       } else {
-        terminalStatus.textContent = 'Ζήτησε από τον Ανακριτή να δείξει την απόδειξη στον Vincent.';
+        terminalStatus.textContent = 'Ζήτησε από τον Ανακριτή να δείξει την απόδειξη στον ' + suspectName('vincent', 'Vincent') + '.';
         void loadInterrogation(undefined, true);
       }
     } catch (error) {

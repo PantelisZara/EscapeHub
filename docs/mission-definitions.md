@@ -17,12 +17,13 @@ flowchart LR
 | `accounts`, `teams`, `team_members` | Λογαριασμοί, ομάδες και μέλη |
 | `team_shifts` | Ενεργή πρόοδος Φάρου, revision και χρόνος |
 | `alps_shifts` | Checkpoint Άλπεων ανά ομάδα ή solo, μαζί με τελικό πόρισμα |
+| `custom_missions`, `custom_runs` | Ορισμοί Builder και πρόοδος ανά αποστολή και ομάδα ή λογαριασμό |
 
 Ο Φάρος καθαρίζει την αποθηκευμένη βάρδια κατά την ολοκλήρωση. Οι Άλπεις διατηρούν το πόρισμα και τον χρόνο.
 
 ## Τεχνικές αποφάσεις
 
-- `missions/catalog.properties`: metadata, όρια παικτών και τύποι διαδρομών. Οι υπάρχοντες γρίφοι χρησιμοποιούν κοινές κλάσεις και ειδικούς handlers. Η πλήρης προσθήκη αποστολής από δεδομένα εκκρεμεί στο [#28](https://github.com/PantelisZara/EscapeHub/issues/28).
+- `missions/catalog.properties`: metadata, όρια παικτών και τύποι διαδρομών. Οι υπάρχοντες γρίφοι χρησιμοποιούν κοινές κλάσεις και ειδικούς handlers. Το Mission Builder εκτελεί ορισμούς δεδομένων με κωδικό, ακολουθία, αντιστοίχιση, Μορς, κλειδαριά και σύγκριση εγγράφων. Τα πλήρη πρότυπα επαναχρησιμοποιούν τους γρίφους και τις οθόνες των δύο αποστολών με δεδομένα από `TemplateSettings`.
 - SQLite/JDBC για τοπική εκτέλεση, με checkpoints και μόνιμο Docker volume.
 - Επαληθευμένα [snapshots](snapshots/README.md), timeouts και fallback για σταθερές λύσεις.
 
@@ -39,6 +40,8 @@ flowchart LR
 | `/alps` | `role` ή `mode=solo/team` |
 | `/api/alps/interrogation` | `question`, `puzzle`, `board` ή `report` και τα πεδία της ενέργειας |
 | `/api/alps/terminal` | `action=search/weather/temperature/transfer`, `query/hour/record` |
+| `/api/builder` | Ορισμοί, διαχείριση προσχεδίου/δημοσίευσης και `action=preview, puzzle, answer` |
+| `/api/custom-mission` | `action=start/poll/submit`, `code, mode` και στην υποβολή `puzzle, answer` |
 
 Οι μεταβολές χρησιμοποιούν form-urlencoded και έλεγχο Origin/session. Το GET στα endpoints κατάστασης επιστρέφει κοινή πρόοδο. Για solo Άλπεις χρησιμοποιείται `?solo`. Σφάλματα πρόσβασης 401/403, φόρμας 400, σύγκρουσης 409 και επιλογής 422.
 
@@ -51,3 +54,5 @@ Acceptance tests, επιτυχές CI, εγκεκριμένο PR από άλλο
 - [v0.2.0](https://github.com/PantelisZara/EscapeHub/releases/tag/v0.2.0) · [έλεγχοι αποδοχής #87](https://github.com/PantelisZara/EscapeHub/pull/87) · [CI](https://github.com/PantelisZara/EscapeHub/actions/runs/50116263514).
 - PIT στο #87: αρχική εκτέλεση 265/300 (88%), στοχευμένος επανέλεγχος 9 αρχικών εκκρεμοτήτων. Εντολή: `./mvnw -B -Ppit test-compile org.pitest:pitest-maven:mutationCoverage` (PowerShell: `.\mvnw.cmd`).
 - Demo 8–10 λεπτά: εκκίνηση Docker και λογαριασμοί, Φάρος δύο παικτών, Άλπεις με ρόλους και πόρισμα, τεχνική συζήτηση για SQLite, APIs, tests και PRs. Προετοιμασμένες βάρδιες επιτρέπουν την επίδειξη των δύο καταλήξεων.
+
+Ο Builder αποθηκεύει ορισμούς με 2–4 γρίφους ή πλήρη αντίγραφα. Τα αντίγραφα διατηρούν τα όρια παικτών, την ιστορία και τα APIs, με ανεξάρτητη πρόοδο ανά κωδικό αποστολής. Η δημοσίευση κλειδώνει τα δεδομένα και δίνει κωδικό πρόσκλησης. Προσχέδια δοκιμάζονται από τον δημιουργό και την ομάδα του. Μεμονωμένοι custom γρίφοι δοκιμάζονται χωρίς αποθήκευση. Ο server εναλλάσσει λύτη και συνεργάτη στους συνεργατικούς γρίφους. Στο solo εμφανίζονται όλα τα στοιχεία.
