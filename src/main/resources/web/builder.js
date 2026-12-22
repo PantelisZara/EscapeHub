@@ -96,6 +96,23 @@ function missionCard(saved) {
       status.textContent = 'Κωδικός: ' + saved.code;
     }
   }));
+  const copy = control('Δημιουργία αντιγράφου', async () => {
+    copy.disabled = true;
+    try {
+      const definition = structuredClone(saved.definition);
+      definition.title = 'Αντίγραφο — ' + definition.title.slice(0, 68);
+      const result = await request('/api/builder', { action: 'create', definition: JSON.stringify(definition) });
+      if (result.status !== 200) throw new Error(errorMessage(result.status));
+      openEditor(definition, result.data.code);
+      status.textContent = '✓ Το αντίγραφο αποθηκεύτηκε ως προσχέδιο.';
+      status.scrollIntoView({ block: 'center' });
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      copy.disabled = false;
+    }
+  });
+  actions.append(copy);
   if (!saved.published) {
     actions.append(control('Επεξεργασία', () => openEditor(saved.definition, saved.code)));
   }
@@ -283,6 +300,16 @@ function renderPuzzles() {
   $('#builder-puzzles').replaceChildren(...draft.puzzles.map(puzzleEditor));
 }
 
+function movePuzzle(from, to) {
+  if (from === to || to < 0 || to >= draft.puzzles.length) return;
+  const [puzzle] = draft.puzzles.splice(from, 1);
+  draft.puzzles.splice(to, 0, puzzle);
+  renderPuzzles();
+  const moved = $('#builder-puzzles').children[to];
+  moved.querySelector('h3').focus({ preventScroll: true });
+  moved.scrollIntoView({ block: 'nearest' });
+}
+
 function puzzleEditor(puzzle, index) {
   const card = element('article', null, 'builder-puzzle-editor');
   const header = element('div', null, 'builder-heading');
@@ -292,7 +319,47 @@ function puzzleEditor(puzzle, index) {
       draft.puzzles.splice(index, 1);
       renderPuzzles();
     }));
-  header.append(element('h3', (index + 1) + '. ' + types[puzzle.type]), actions);
+  const title = element('div', null, 'builder-puzzle-title');
+  const handle = element('span', '⠿', 'builder-drag-handle');
+  handle.title = 'Σύρε για αλλαγή σειράς';
+  handle.setAttribute('aria-hidden', 'true');
+  let target = null;
+  handle.addEventListener('pointerdown', event => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    handle.setPointerCapture(event.pointerId);
+    card.classList.add('dragging');
+  });
+  handle.addEventListener('pointermove', event => {
+    if (!handle.hasPointerCapture(event.pointerId)) return;
+    target?.classList.remove('drop-target');
+    target = document.elementFromPoint(event.clientX, event.clientY)?.closest('.builder-puzzle-editor');
+    if (target !== card) target?.classList.add('drop-target');
+  });
+  function finishDrag(event) {
+    if (!handle.hasPointerCapture(event.pointerId)) return;
+    handle.releasePointerCapture(event.pointerId);
+    card.classList.remove('dragging');
+    target?.classList.remove('drop-target');
+    const to = Array.from($('#builder-puzzles').children).indexOf(target);
+    target = null;
+    if (event.type === 'pointerup') movePuzzle(index, to);
+  }
+  handle.addEventListener('pointerup', finishDrag);
+  handle.addEventListener('pointercancel', finishDrag);
+  const heading = element('h3', (index + 1) + '. ' + types[puzzle.type]);
+  heading.tabIndex = -1;
+  title.append(handle, heading);
+  const movement = element('div', null, 'builder-move-actions');
+  for (const [direction, offset, icon] of [['πάνω', -1, '↑'], ['κάτω', 1, '↓']]) {
+    const button = control(icon, () => movePuzzle(index, index + offset));
+    button.setAttribute('aria-label', 'Μετακίνησε τον γρίφο ' + (index + 1) + ' ' + direction);
+    button.title = button.getAttribute('aria-label');
+    button.disabled = index + offset < 0 || index + offset >= draft.puzzles.length;
+    movement.append(button);
+  }
+  title.append(movement);
+  header.append(title, actions);
   card.append(header,
     field('Τίτλος γρίφου', puzzle.title, value => { puzzle.title = value; }),
     field('Εύρημα μετά τη λύση', puzzle.finding, value => { puzzle.finding = value; }, false, 180),
@@ -506,6 +573,30 @@ function templateError() {
   return '';
 }
 
+function confirmPublication() {
+  const dialog = $('#builder-publish-review');
+  $('#builder-publish-name').textContent = draft.title;
+  const exact = draft.lighthouse || draft.alps;
+  $('#builder-publish-detail').textContent = exact
+    ? (draft.lighthouse ? 'Πλήρες πρότυπο Φάρου · 2 παίκτες' : 'Πλήρες πρότυπο Άλπεων · 1–4 παίκτες')
+    : draft.puzzles.length + ' γρίφοι · 1–4 παίκτες';
+  const list = $('#builder-publish-puzzles');
+  list.hidden = Boolean(exact);
+  list.replaceChildren(...draft.puzzles.map(puzzle => {
+    const row = element('li');
+    row.append(element('span', puzzle.title));
+    const detail = [puzzle.title === types[puzzle.type] ? '' : types[puzzle.type],
+      puzzle.split ? 'Συνεργατικός' : ''].filter(Boolean).join(' · ');
+    if (detail) row.append(element('small', detail, 'builder-muted'));
+    return row;
+  }));
+  dialog.returnValue = '';
+  dialog.showModal();
+  return new Promise(resolve => {
+    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'publish'), { once: true });
+  });
+}
+
 async function saveDraft(action) {
   status.textContent = '';
   if (!$('#builder-form').reportValidity()) return false;
@@ -520,7 +611,7 @@ async function saveDraft(action) {
   }
   for (const key of ['title', 'description', 'ending']) draft[key] = $('#builder-form').elements[key].value.trim();
   if (!draft.title || !draft.description || !draft.ending) return editorError('Συμπλήρωσε τα στοιχεία της αποστολής.');
-  if (action === 'publish' && !confirm('Μετά τη δημοσίευση οι γρίφοι κλειδώνουν. Συνέχεια;')) return false;
+  if (action === 'publish' && !await confirmPublication()) return false;
   const result = await request('/api/builder', {
     action: draftCode ? 'save' : 'create', ...(draftCode && { code: draftCode }), definition: JSON.stringify(draft)
   });
