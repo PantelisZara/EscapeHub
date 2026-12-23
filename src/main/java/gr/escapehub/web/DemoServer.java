@@ -1165,13 +1165,12 @@ public final class DemoServer implements AutoCloseable {
         if (lastMember) {
             rooms.keySet().stream().filter(key -> belongsToTeam(key, team.code())).toList().forEach(this::evictRoom);
         } else {
-            seatsByUsername.entrySet().removeIf(entry -> {
-                if (entry.getKey().equals(username) || entry.getKey().endsWith(":" + username)) {
-                    entry.getValue().room().removePlayer(username);
-                    return true;
+            rooms.forEach((key, room) -> {
+                if (belongsToTeam(key, team.code())) {
+                    room.removePlayer(username);
                 }
-                return false;
             });
+            seatsByUsername.keySet().removeIf(key -> key.equals(username) || key.endsWith(":" + username));
         }
     }
 
@@ -1459,7 +1458,8 @@ public final class DemoServer implements AutoCloseable {
                 if ("new".equals(startMode)) {
                     room = new Room(lighthouse, teamCode, newSignal(scope), weather, scope.store(), 0L, scope.lighthouseSettings());
                 } else {
-                    room = Room.fromSaved(lighthouse, saved.orElseThrow(), weather, scope.store(), scope.lighthouseSettings());
+                    room = Room.fromSaved(lighthouse, saved.orElseThrow(), weather, scope.store(),
+                            scope.lighthouseSettings(), teams.members(teamCode));
                 }
             } else {
                 if ("resume".equals(startMode)) {
@@ -1732,11 +1732,17 @@ public final class DemoServer implements AutoCloseable {
         }
 
         static Room fromSaved(MissionDefinition definition, ShiftStore.SavedShift saved, ArchiveWeather weather,
-                ShiftStore shifts, TemplateSettings.Lighthouse settings) {
+                ShiftStore shifts, TemplateSettings.Lighthouse settings, List<String> members) {
             Room room = new Room(definition, saved.teamCode(), saved.signal(), weather, shifts, saved.elapsedSeconds(), settings);
             room.reservedSeats[0] = saved.seat0Username();
             room.reservedSeats[1] = saved.seat1Username();
             room.restoreProgress(saved);
+            // Old template checkpoints may still contain reservations for former team members.
+            for (String reserved : room.reservedSeats.clone()) {
+                if (reserved != null && !members.contains(reserved)) {
+                    room.removePlayer(reserved);
+                }
+            }
             return room;
         }
 

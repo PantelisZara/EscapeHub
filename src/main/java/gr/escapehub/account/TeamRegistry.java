@@ -138,6 +138,14 @@ public final class TeamRegistry {
              var clearSeat1 = connection.prepareStatement(
                      "UPDATE team_shifts SET seat1_username = NULL, lantern_confirmed1 = 0"
                              + " WHERE team_code = ? AND seat1_username = ?");
+             var clearCustomSeat0 = connection.prepareStatement("""
+                     UPDATE custom_runs SET state = json_set(state, '$.seat0Username', NULL, '$.lanternConfirmed0', json('false'))
+                     WHERE team_code = ? AND json_extract(state, '$.seat0Username') = ?
+                     """);
+             var clearCustomSeat1 = connection.prepareStatement("""
+                     UPDATE custom_runs SET state = json_set(state, '$.seat1Username', NULL, '$.lanternConfirmed1', json('false'))
+                     WHERE team_code = ? AND json_extract(state, '$.seat1Username') = ?
+                     """);
              var deleteEmpty = connection.prepareStatement("""
                      DELETE FROM teams WHERE code = ?
                      AND NOT EXISTS (SELECT 1 FROM team_members WHERE team_code = teams.code)
@@ -156,6 +164,12 @@ public final class TeamRegistry {
             clearSeat1.setString(1, team.code());
             clearSeat1.setString(2, username);
             clearSeat1.executeUpdate();
+            clearCustomSeat0.setString(1, team.code());
+            clearCustomSeat0.setString(2, username);
+            clearCustomSeat0.executeUpdate();
+            clearCustomSeat1.setString(1, team.code());
+            clearCustomSeat1.setString(2, username);
+            clearCustomSeat1.executeUpdate();
             deleteEmpty.setString(1, team.code());
             deleteEmpty.executeUpdate();
             transfer.setString(1, team.code());

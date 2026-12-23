@@ -7,7 +7,7 @@
 
 ## Εκτέλεση με Docker
 
-PowerShell (Docker Desktop με Linux containers), Linux ή macOS:
+PowerShell (Docker Desktop με Linux containers), Linux ή macOS. Για το Mission Builder, χρησιμοποίησε το tag `latest` στις παρακάτω εντολές μέχρι την επόμενη επισημασμένη έκδοση.
 
 ```sh
 docker run --rm -p 127.0.0.1:8080:8080 -v escapehub-accounts:/var/lib/escapehub ghcr.io/panteliszara/escapehub:v0.2.0

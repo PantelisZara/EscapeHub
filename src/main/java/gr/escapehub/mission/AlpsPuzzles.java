@@ -27,10 +27,6 @@ public final class AlpsPuzzles {
     private final List<Document> records;
     private int wrongCodes;
 
-    AlpsPuzzles(MissionDefinition mission) {
-        this(mission, TemplateSettings.ALPS);
-    }
-
     AlpsPuzzles(MissionDefinition mission, TemplateSettings.Alps settings) {
         this.settings = settings;
         progress = new MissionProgress(mission.paths().stream().map(MissionDefinition.Path::id).toList());
@@ -41,10 +37,6 @@ public final class AlpsPuzzles {
 
     public List<Document> visibleDocuments() {
         return records;
-    }
-
-    public static List<Document> documents() {
-        return DOCUMENTS;
     }
 
     public int compare(String id, String fields) {

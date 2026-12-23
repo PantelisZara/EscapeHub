@@ -385,6 +385,41 @@ class DemoServerTest {
         }
     }
 
+    @ParameterizedTest
+    @CsvSource({"true", "false"})
+    void lighthouseTemplateAllowsReplacementWhenReservedPlayerLeaves(boolean leaveAfterResume) throws Exception {
+        signIn(player, "Maker");
+        String query = "?mission=" + saveTemplate(template(0));
+        assertThat(post(player, "/teams", "name=Builder").statusCode()).isEqualTo(303);
+        String teamCode = inviteCode(player);
+        try (HttpClient partner = newPlayer(); HttpClient replacement = newPlayer()) {
+            signIn(partner, "Partner");
+            assertThat(post(partner, "/teams", "code=" + teamCode).statusCode()).isEqualTo(303);
+            assertThat(post(player, ROOM + query, "start=yes").statusCode()).isEqualTo(201);
+            assertThat(post(partner, ROOM + query, "start=yes").statusCode()).isEqualTo(200);
+            assertProgress(post(player, ENGINE + query, "action=open-valve&revision=0"), 1, false);
+
+            server.close();
+            server = new DemoServer(0, temporaryDirectory.resolve("escapehub.db"));
+            server.start();
+            signIn(player, "Maker");
+            signIn(partner, "Partner");
+            if (leaveAfterResume) {
+                assertThat(post(player, ROOM + query, "start=resume").statusCode()).isEqualTo(201);
+            }
+            assertThat(post(partner, "/teams", "leave=yes").statusCode()).isEqualTo(303);
+            signIn(replacement, "Replacement");
+            assertThat(post(replacement, "/teams", "code=" + teamCode).statusCode()).isEqualTo(303);
+            if (!leaveAfterResume) {
+                assertThat(post(player, ROOM + query, "start=resume").statusCode()).isEqualTo(201);
+            }
+
+            var joined = post(replacement, ROOM + query, "start=yes");
+            assertThat(joined.statusCode()).isEqualTo(200);
+            assertThat(joined.body()).contains("\"seat\":1", "\"steps\":1");
+        }
+    }
+
     @Test
     void fullAlpsTemplateKeepsTheInvestigationAndUsesEditedNamesAndLuggageCode() throws Exception {
         signIn(player, "Maker");
