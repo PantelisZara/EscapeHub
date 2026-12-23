@@ -7,15 +7,13 @@
 
 ## Εκτέλεση με Docker
 
-PowerShell (Docker Desktop με Linux containers), Linux ή macOS. Για το Mission Builder, χρησιμοποίησε το tag `latest` στις παρακάτω εντολές μέχρι την επόμενη επισημασμένη έκδοση.
+PowerShell (Docker Desktop με Linux containers), Linux ή macOS. Η τελική έκδοση περιλαμβάνει και τις δύο αποστολές και τον Mission Builder.
 
 ```sh
-docker run --rm -p 127.0.0.1:8080:8080 -v escapehub-accounts:/var/lib/escapehub ghcr.io/panteliszara/escapehub:v0.2.0
+docker run --rm -p 127.0.0.1:8080:8080 -v escapehub-accounts:/var/lib/escapehub ghcr.io/panteliszara/escapehub:v1.0.0
 ```
 
-Για Compose, όρισε το image από τον φάκελο του repo:
-- PowerShell: `$env:ESCAPEHUB_IMAGE = 'ghcr.io/panteliszara/escapehub:v0.2.0'`
-- Linux/macOS: `export ESCAPEHUB_IMAGE=ghcr.io/panteliszara/escapehub:v0.2.0`
+Για Compose, από τον φάκελο του repo:
 
 ```sh
 docker compose pull
