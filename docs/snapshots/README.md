@@ -6,6 +6,8 @@
 
 Προεπιλογή το snapshot. `ESCAPEHUB_LIVE_ARCHIVE=true` ενεργοποιεί μια κλήση στην εκκίνηση, με fallback σε αστοχία ή αλλαγή της λύσης. Η αναζήτηση Wikidata χρειάζεται Internet.
 
+Το [αρχικό JSON snapshot](akrotiri-lighthouse.json) καταγράφει τις πηγές Wikidata και Nominatim που χρησιμοποιήθηκαν στην v0.1.1. Η σημερινή αποστολή χρησιμοποιεί Wikidata και Open-Meteo.
+
 ## Spiez · Alpine terminal
 
 Retrieved 2026-12-14. The snapshot resources are in `src/main/resources/data`.

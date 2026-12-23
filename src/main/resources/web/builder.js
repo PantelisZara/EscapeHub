@@ -39,11 +39,11 @@ function show(name) {
 }
 
 async function request(path, fields) {
-  const response = await fetch(path, fields ? {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams(fields)
-  } : {});
+  const response = await fetch(path, {
+    signal: AbortSignal.timeout(8000),
+    ...(fields && { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams(fields) })
+  });
   if (response.status === 401) location.href = '/login';
   return { status: response.status, data: await response.json() };
 }
@@ -59,10 +59,16 @@ function errorMessage(code) {
   })[code] || 'Η ενέργεια δεν ολοκληρώθηκε.';
 }
 
+function setLibraryBusy(busy) {
+  $('#builder-library').inert = busy;
+  $('#builder-home').disabled = busy;
+}
+
 async function loadLibrary(notice = '') {
   game = undefined;
   pendingSubmission = undefined;
   show('library');
+  setLibraryBusy(true);
   try {
     const { data, status: code } = await request('/api/builder');
     if (code !== 200) throw new Error(errorMessage(code));
@@ -78,6 +84,8 @@ async function loadLibrary(notice = '') {
   } catch (error) {
     status.textContent = [notice, error.message].filter(Boolean).join(' ');
     if (notice) status.scrollIntoView({ block: 'center' });
+  } finally {
+    setLibraryBusy(false);
   }
 }
 
@@ -96,8 +104,8 @@ function missionCard(saved) {
       status.textContent = 'Κωδικός: ' + saved.code;
     }
   }));
-  const copy = control('Δημιουργία αντιγράφου', async () => {
-    copy.disabled = true;
+  actions.append(control('Δημιουργία αντιγράφου', async () => {
+    setLibraryBusy(true);
     try {
       const definition = structuredClone(saved.definition);
       definition.title = 'Αντίγραφο — ' + definition.title.slice(0, 68);
@@ -109,21 +117,23 @@ function missionCard(saved) {
     } catch (error) {
       status.textContent = error.message;
     } finally {
-      copy.disabled = false;
+      setLibraryBusy(false);
     }
-  });
-  actions.append(copy);
+  }));
   if (!saved.published) {
     actions.append(control('Επεξεργασία', () => openEditor(saved.definition, saved.code)));
   }
   actions.append(control('Διαγραφή', async () => {
     if (!confirm('Να διαγραφεί η αποστολή και η πρόοδός της;')) return;
+    setLibraryBusy(true);
     try {
       const result = await request('/api/builder', { action: 'delete', code: saved.code });
       if (result.status !== 200) throw new Error(errorMessage(result.status));
       await loadLibrary();
     } catch (error) {
       status.textContent = error.message;
+    } finally {
+      setLibraryBusy(false);
     }
   }, 'secondary-button danger-button'));
   actions.append(control(saved.published ? 'Παίξε' : 'Δοκιμή', () => startGame(saved.code, 'solo'), 'return-button'));
@@ -612,6 +622,7 @@ async function saveDraft(action) {
   for (const key of ['title', 'description', 'ending']) draft[key] = $('#builder-form').elements[key].value.trim();
   if (!draft.title || !draft.description || !draft.ending) return editorError('Συμπλήρωσε τα στοιχεία της αποστολής.');
   if (action === 'publish' && !await confirmPublication()) return false;
+  $('#builder-form').inert = true;
   const result = await request('/api/builder', {
     action: draftCode ? 'save' : 'create', ...(draftCode && { code: draftCode }), definition: JSON.stringify(draft)
   });
@@ -624,6 +635,7 @@ async function saveDraft(action) {
 async function editorAction(action) {
   if (submitting) return;
   submitting = true;
+  $('#builder-home').disabled = true;
   try {
     if (!await saveDraft(action)) return;
     if (action === 'test') {
@@ -639,12 +651,15 @@ async function editorAction(action) {
     status.textContent = error.message;
   } finally {
     submitting = false;
+    $('#builder-home').disabled = false;
+    $('#builder-form').inert = false;
   }
 }
 
 async function startGame(code, chosenMode) {
   if (gameRequest) return;
   gameRequest = true;
+  setLibraryBusy(true);
   try {
     const result = await request('/api/custom-mission', { action: 'start', code, mode: chosenMode });
     if (result.status !== 200) throw new Error(errorMessage(result.status));
@@ -663,6 +678,7 @@ async function startGame(code, chosenMode) {
     status.textContent = error.message;
   } finally {
     gameRequest = false;
+    setLibraryBusy(false);
   }
 }
 
@@ -870,6 +886,7 @@ async function previewPuzzle(puzzle, card) {
   try {
     const definition = structuredClone(puzzle);
     const result = await request('/api/builder', { action: 'preview', puzzle: JSON.stringify(definition) });
+    if (!card.isConnected || $('#builder-editor').hidden || submitting) return;
     if (result.status !== 200) throw new Error(errorMessage(result.status));
     previewDefinition = definition;
     $('#builder-preview-title').textContent = result.data.puzzle.title;
@@ -879,6 +896,7 @@ async function previewPuzzle(puzzle, card) {
     $('#builder-preview').showModal();
     $('#builder-preview').scrollTop = 0;
   } catch (failure) {
+    if (!card.isConnected || $('#builder-editor').hidden || submitting) return;
     status.textContent = failure.message;
     status.scrollIntoView({ block: 'center' });
   } finally {
@@ -911,7 +929,7 @@ async function playRequest(action, fields = {}) {
     if ([200, 422, 429].includes(result.status) || (result.status === 403 && result.data.puzzles)) {
       status.textContent = '';
       applyGame(result.data);
-      if (action === 'submit') $('#builder-answer-status').textContent =
+      if (action === 'submit' && active === fields.puzzle) $('#builder-answer-status').textContent =
         result.status === 422 ? 'Δοκίμασε ξανά.' : result.status === 429 ? 'Περίμενε λίγο πριν δοκιμάσεις ξανά.'
           : result.status === 403 ? 'Η απάντηση υποβάλλεται από τον παίκτη που έχει αναλάβει τον γρίφο.' : '';
     } else {

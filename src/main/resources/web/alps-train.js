@@ -462,7 +462,6 @@ async function loadInterrogation(body, quiet = false) {
   const boardAction = body?.get('board');
   const reportAction = body?.get('report');
   const physicalStatus = document.querySelector(luggagePanel.hidden ? '#identity-feedback' : '#luggage-feedback');
-  const requestedNpc = activeNpc;
   if (!quiet) {
     retry.hidden = true;
     status.textContent = 'Φόρτωση καταθέσεων…';
@@ -534,16 +533,14 @@ async function loadInterrogation(body, quiet = false) {
       status.textContent = 'Ο γύρος έχει ήδη αλλάξει.';
     }
     document.querySelector('#interrogation-role-note').hidden = investigation.canAsk;
-    if (investigation.reply) {
-      if (activeNpc === requestedNpc) {
-        activeQuestion = questionId;
-        evidenceForm.hidden = true;
-        showDialogue(investigation.reply, trainPanel.open && !suspects.hidden);
-      }
-
+    const currentReply = investigation.reply?.npcId === activeNpc;
+    if (currentReply) {
+      activeQuestion = questionId;
+      evidenceForm.hidden = true;
+      showDialogue(investigation.reply, trainPanel.open && !suspects.hidden);
     }
-    if (questionsChanged || investigation.reply) renderScene();
-    if (investigation.reply && activeNpc === requestedNpc && trainPanel.open && !suspects.hidden) dialogue.focus({ preventScroll: true });
+    if (questionsChanged || currentReply) renderScene();
+    if (currentReply && trainPanel.open && !suspects.hidden) dialogue.focus({ preventScroll: true });
   } catch (error) {
     if (puzzle || !identityPanel.hidden || !luggagePanel.hidden) physicalStatus.textContent = 'Η επικοινωνία διακόπηκε.';
     if (boardAction) boardStatus.textContent = 'Ο πίνακας δεν αποθηκεύτηκε. Δοκίμασε ξανά.';
